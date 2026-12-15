@@ -1,0 +1,195 @@
+@import "tailwindcss";
+@source "../src";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-sans: 'Cairo', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  }
+  
+  html[lang="en"] {
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  }
+  
+  html[lang="ar"] {
+    font-family: 'Cairo', system-ui, -apple-system, sans-serif;
+  }
+
+  body {
+    font-family: var(--font-sans);
+  }
+  
+  /* Print styling for invoices, vouchers, payslips, and exported tables */
+  @media print {
+    body * {
+      visibility: hidden;
+    }
+    #printable-invoice, #printable-invoice *,
+    #printable-document, #printable-document *,
+    #printable-slip, #printable-slip *,
+    #printable-report, #printable-report *,
+    #printable-export-sheet, #printable-export-sheet * {
+      visibility: visible;
+    }
+    #printable-invoice,
+    #printable-document,
+    #printable-slip,
+    #printable-report,
+    #printable-export-sheet {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 100%;
+      margin: 0;
+      padding: 20px;
+      background: white !important;
+      color: black !important;
+    }
+    body.printing-export-sheet #printable-invoice,
+    body.printing-export-sheet #printable-invoice *,
+    body.printing-export-sheet #printable-document,
+    body.printing-export-sheet #printable-document *,
+    body.printing-export-sheet #printable-slip,
+    body.printing-export-sheet #printable-slip *,
+    body.printing-export-sheet #printable-report,
+    body.printing-export-sheet #printable-report * {
+      visibility: hidden !important;
+      display: none !important;
+    }
+    .no-print,
+    [data-dt-dock="true"] {
+      display: none !important;
+    }
+  }
+}
+
+/* Universal DocType Modal & Full-Page Expansion */
+[data-dt-modal="true"][data-dt-fullpage="true"] {
+  padding: 0 !important;
+  align-items: stretch !important;
+  justify-content: stretch !important;
+  overflow-y: auto !important;
+}
+
+[data-dt-modal="true"][data-dt-fullpage="true"] > [data-dt-dialog="true"] {
+  width: 100% !important;
+  max-width: none !important;
+  min-height: 100vh !important;
+  height: auto !important;
+  max-height: none !important;
+  margin: 0 !important;
+  border-radius: 0 !important;
+  border-width: 0 !important;
+  box-shadow: none !important;
+  overflow: visible !important;
+}
+
+[data-dt-modal="true"][data-dt-fullpage="true"] > [data-dt-dialog="true"] > div:first-child,
+[data-dt-modal="true"][data-dt-fullpage="true"] > [data-dt-dialog="true"] > [data-dt-header="true"] {
+  border-top-left-radius: 0 !important;
+  border-top-right-radius: 0 !important;
+}
+
+[data-dt-modal="true"][data-dt-fullpage="true"] [data-dt-header="true"] {
+  position: sticky !important;
+  top: 0 !important;
+  z-index: 35 !important;
+  background-color: rgba(255, 255, 255, 0.98) !important;
+  backdrop-filter: blur(10px);
+  box-shadow: 0 2px 10px -3px rgba(15, 23, 42, 0.08);
+}
+
+.dark [data-dt-modal="true"][data-dt-fullpage="true"] [data-dt-header="true"] {
+  background-color: rgba(15, 23, 42, 0.98) !important;
+  box-shadow: 0 2px 10px -3px rgba(0, 0, 0, 0.35);
+}
+
+[data-dt-modal="true"][data-dt-fullpage="true"] [data-dt-header="true"][class*="bg-rose-"] {
+  background-color: rgba(255, 241, 242, 0.98) !important;
+}
+
+.dark [data-dt-modal="true"][data-dt-fullpage="true"] [data-dt-header="true"][class*="bg-rose-"] {
+  background-color: rgba(38, 13, 22, 0.98) !important;
+}
+
+[data-dt-modal="true"][data-dt-fullpage="true"] > [data-dt-dialog="true"] form {
+  max-height: none !important;
+  overflow-y: visible !important;
+}
+
+[data-dt-modal="true"][data-dt-fullpage="true"] > [data-dt-dialog="true"] > form {
+  flex: 1 1 auto;
+}
+
+[data-dt-modal="true"][data-dt-fullpage="true"] > [data-dt-dialog="true"] > div[class*="overflow-y-auto"] {
+  max-height: none !important;
+  overflow-y: visible !important;
+  flex: 1 1 auto;
+}
+
+/* Hide bottom footer bar cleanly in Full-Page mode while keeping live form submit buttons mounted */
+[data-dt-modal="true"][data-dt-fullpage="true"] [data-dt-footer="true"] {
+  height: 0 !important;
+  min-height: 0 !important;
+  overflow: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+}
+
+[data-dt-modal="true"][data-dt-fullpage="true"] [data-dt-standalone-dock="true"] {
+  display: none !important;
+}
+
+[data-dt-header-dock="true"] {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+/* In-flow footer docking for Full-Page toggle (scrolls with form, never overlaps buttons) */
+[data-dt-footer="true"] {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
+  gap: 0.5rem 0.75rem !important;
+}
+
+[data-dt-footer="true"] > [data-dt-dock="true"] {
+  order: -1 !important;
+  margin-inline-end: auto !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  flex-shrink: 0 !important;
+}
+
+[data-dt-footer="true"] > div:not([data-dt-dock="true"]):nth-last-child(2) {
+  margin-inline-start: auto !important;
+}
+
+[data-dt-footer="true"] button {
+  white-space: nowrap;
+}
+
+[data-dt-standalone-dock="true"] {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: flex-start !important;
+  margin-top: 1rem !important;
+  padding-top: 0.75rem !important;
+  border-top: 1px solid rgba(148, 163, 184, 0.25) !important;
+  width: 100% !important;
+}
+
+[data-dt-dialog="true"] > [data-dt-standalone-dock="true"] {
+  padding-inline: 1.5rem !important;
+  padding-bottom: 1rem !important;
+  margin-top: 0 !important;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}

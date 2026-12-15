@@ -1,0 +1,1 @@
+export { PosModule } from './PosModule';

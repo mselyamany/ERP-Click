@@ -1,0 +1,6 @@
+{
+  "name": "Nibras ERP - نظام إدارة الشركات المبسط",
+  "description": "ERP Click - نظام إدارة الشركات المتكامل: المحاسبة العامة والمبيعات والمشتريات والمخازن وإدارة الموظفين والمشاريع.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
