@@ -1054,12 +1054,10 @@ export const InvoiceModal: React.FC = () => {
       className={`inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold rounded-md border ${
         liveEditingInvoice.status === 'draft'
           ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800'
-          : liveEditingInvoice.status === 'cancelled'
+          : liveEditingInvoice.status === 'cancelled' || liveEditingInvoice.status === 'overdue'
           ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800'
           : liveEditingInvoice.status === 'partial'
           ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800'
-          : liveEditingInvoice.status === 'paid'
-          ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
           : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
       }`}
     >
@@ -1067,6 +1065,8 @@ export const InvoiceModal: React.FC = () => {
         <Clock className="w-3 h-3" />
       ) : liveEditingInvoice.status === 'cancelled' ? (
         <Ban className="w-3 h-3" />
+      ) : liveEditingInvoice.status === 'overdue' ? (
+        <AlertCircle className="w-3 h-3" />
       ) : (
         <CheckCircle2 className="w-3 h-3" />
       )}
@@ -1077,6 +1077,8 @@ export const InvoiceModal: React.FC = () => {
           ? isAr ? 'ملغي' : 'Cancelled'
           : liveEditingInvoice.status === 'paid'
           ? isAr ? 'مسددة كلياً' : 'Paid in Full'
+          : liveEditingInvoice.status === 'overdue'
+          ? isAr ? 'متأخرة السداد' : 'Overdue'
           : liveEditingInvoice.status === 'partial'
           ? isAr ? 'مسددة جزئياً' : 'Partially Paid'
           : docType === 'invoice'
@@ -1432,7 +1434,7 @@ export const InvoiceModal: React.FC = () => {
     : [];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs overflow-y-auto">
+    <div className="fixed inset-0 z-[65] flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs overflow-y-auto">
       <div className="relative w-full max-w-6xl max-h-[92vh] flex flex-col bg-white dark:bg-slate-900 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-800 my-auto">
         {/* Header */}
         <div className={`px-6 py-4 border-b border-slate-100 dark:border-slate-800 shrink-0 space-y-2 rounded-t-2xl ${
@@ -2626,6 +2628,8 @@ export const InvoiceModal: React.FC = () => {
             onChange={setCustomFields}
             isAr={isAr}
             disabled={isLocked}
+            titleAr={docConfig.customSectionTitleAr}
+            titleEn={docConfig.customSectionTitleEn}
           />
           </fieldset>
 
@@ -2688,7 +2692,7 @@ export const InvoiceModal: React.FC = () => {
       {isQuickOrigInvOpen &&
         createPortal(
           <div
-            className="fixed inset-0 z-[75] flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs"
+            className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs"
             onClick={() => setIsQuickOrigInvOpen(false)}
           >
             <div

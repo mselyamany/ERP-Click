@@ -29,7 +29,11 @@ export function ModuleSubTabsBar<T extends string = string>({
       ? 'grid-cols-2 sm:grid-cols-3'
       : items.length === 4
       ? 'grid-cols-2 sm:grid-cols-4'
-      : 'grid-cols-2 sm:grid-cols-3 md:grid-cols-5';
+      : items.length === 6 || items.length === 7
+      ? 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-4'
+      : items.length >= 11
+      ? 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5'
+      : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-5';
 
   return (
     <div
@@ -44,7 +48,7 @@ export function ModuleSubTabsBar<T extends string = string>({
               key={item.id}
               type="button"
               onClick={() => onSelect(item.id)}
-              className={`flex items-center gap-3 p-2.5 rounded-xl border text-start transition-colors min-w-0 ${
+              className={`flex items-center gap-3 p-3 rounded-xl border text-start transition-colors min-w-0 ${
                 isActive
                   ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
                   : 'bg-slate-50/70 dark:bg-slate-800/40 text-slate-700 dark:text-slate-200 border-slate-200/80 dark:border-slate-800 hover:border-indigo-400 hover:bg-indigo-50/40 dark:hover:bg-indigo-950/30'
@@ -60,7 +64,7 @@ export function ModuleSubTabsBar<T extends string = string>({
                 <Icon className="w-5 h-5 shrink-0" />
               </div>
               <div className="min-w-0 flex-1">
-                <div className="text-xs font-bold truncate">{item.label}</div>
+                <div className="text-xs font-bold leading-snug break-words">{item.label}</div>
                 {item.count !== undefined && (
                   <div
                     className={`text-[11px] font-mono tabular-nums mt-0.5 ${

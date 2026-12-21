@@ -29,6 +29,7 @@ import { NumericInput } from '../../components/Common/NumericInput';
 import { SelectionExportBar } from '../../components/Common/SelectionExportBar';
 import { ModuleSettingsPanel } from '../../components/Common/ModuleSettingsPanel';
 import { ModuleSubTabsBar } from '../../components/Common/ModuleSubTabsBar';
+import { PartyStatementModal } from '../../components/Common/PartyStatementModal';
 import {
   ExportColumn,
   exportToExcel,
@@ -44,6 +45,7 @@ import {
   Check,
   ClipboardCheck,
   Clock,
+  Eye,
   Plus,
   Receipt,
   RefreshCw,
@@ -63,6 +65,7 @@ export const HrModule: React.FC = () => {
     addEmployee,
     updateEmployee,
     deleteEmployee,
+    getEmployeeTransactionsCount,
     hrDepartments,
     hrShifts,
     hrCategories,
@@ -108,8 +111,11 @@ export const HrModule: React.FC = () => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [modalTab, setModalTab] = useState<'job' | 'personal' | 'compensation'>('job');
   const [editingEmployee, setEditingEmployee] = useState<Employee | null>(null);
+  const [statementEmployee, setStatementEmployee] = useState<Employee | null>(null);
   const [confirmDeleteEmployee, setConfirmDeleteEmployee] = useState(false);
   const [saveNotice, setSaveNotice] = useState('');
+  const [employeeDeleteWarning, setEmployeeDeleteWarning] = useState('');
+  const [employeeModalError, setEmployeeModalError] = useState('');
 
   // Employee Form states
   const [employeeCode, setEmployeeCode] = useState('');
@@ -248,6 +254,7 @@ export const HrModule: React.FC = () => {
     setEditingEmployee(emp);
     setConfirmDeleteEmployee(false);
     setSaveNotice('');
+    setEmployeeModalError('');
     setModalTab('job');
     setEmployeeCode(emp.employeeCode || '');
     setBiometricUserId(emp.biometricUserId || '');
@@ -513,9 +520,30 @@ export const HrModule: React.FC = () => {
     const idsToDelete = filteredEmployees
       .filter(e => selectedIds.includes(e.id))
       .map(e => e.id);
-    idsToDelete.forEach(id => deleteEmployee(id));
-    const deleteSet = new Set(idsToDelete);
-    setSelectedIds(prev => prev.filter(id => !deleteSet.has(id)));
+    if (idsToDelete.length === 0) return;
+    const deletedIds: string[] = [];
+    const blockedMsgs: string[] = [];
+    idsToDelete.forEach(id => {
+      const res = deleteEmployee(id);
+      if (res.ok) deletedIds.push(id);
+      else blockedMsgs.push(isAr ? res.messageAr || '' : res.messageEn || '');
+    });
+    if (deletedIds.length > 0) {
+      const deleteSet = new Set(deletedIds);
+      setSelectedIds(prev => prev.filter(id => !deleteSet.has(id)));
+    }
+    if (blockedMsgs.length > 0) {
+      setEmployeeDeleteWarning(
+        blockedMsgs.filter(Boolean).slice(0, 3).join(' | ') +
+          (blockedMsgs.length > 3
+            ? isAr
+              ? ` ... (+${blockedMsgs.length - 3} آخرين)`
+              : ` ... (+${blockedMsgs.length - 3} more)`
+            : '')
+      );
+    } else {
+      setEmployeeDeleteWarning('');
+    }
   };
 
   const employeeExportColumns: ExportColumn[] = [
@@ -827,6 +855,22 @@ export const HrModule: React.FC = () => {
             isAr={isAr}
           />
 
+          {employeeDeleteWarning && (
+            <div className="flex items-center justify-between gap-2 p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-300">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>{employeeDeleteWarning}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEmployeeDeleteWarning('')}
+                className="p-1 rounded hover:bg-rose-100 dark:hover:bg-rose-900/50"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
           {/* Employees Directory Table */}
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
             <div className="p-4 border-b border-slate-100 dark:border-slate-800">
@@ -1018,16 +1062,41 @@ export const HrModule: React.FC = () => {
               </div>
               <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                 {editingEmployee && (
-                  confirmDeleteEmployee ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = editingEmployee;
+                      setIsModalOpen(false);
+                      setStatementEmployee(target);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-100 rounded-lg transition-colors whitespace-nowrap"
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                    <span>{isAr ? 'كشف الحساب' : 'Statement'}</span>
+                  </button>
+                )}
+                {editingEmployee && (() => {
+                  const empTxCount = getEmployeeTransactionsCount(editingEmployee.id);
+                  const attemptDeleteEmployee = () => {
+                    const res = deleteEmployee(editingEmployee.id);
+                    if (!res.ok) {
+                      setConfirmDeleteEmployee(false);
+                      setEmployeeModalError(
+                        isAr
+                          ? res.messageAr || 'لا يمكن حذف الموظف لوجود معاملات مرتبطة به على النظام.'
+                          : res.messageEn || 'Cannot delete employee with linked transactions.'
+                      );
+                      return;
+                    }
+                    setSelectedIds(prev => prev.filter(id => id !== editingEmployee.id));
+                    setConfirmDeleteEmployee(false);
+                    setIsModalOpen(false);
+                  };
+                  return confirmDeleteEmployee ? (
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
-                        onClick={() => {
-                          deleteEmployee(editingEmployee.id);
-                          setSelectedIds(prev => prev.filter(id => id !== editingEmployee.id));
-                          setConfirmDeleteEmployee(false);
-                          setIsModalOpen(false);
-                        }}
+                        onClick={attemptDeleteEmployee}
                         className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg transition-colors"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -1044,14 +1113,33 @@ export const HrModule: React.FC = () => {
                   ) : (
                     <button
                       type="button"
-                      onClick={() => setConfirmDeleteEmployee(true)}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg"
+                      onClick={() => {
+                        if (empTxCount > 0) {
+                          attemptDeleteEmployee();
+                        } else {
+                          setConfirmDeleteEmployee(true);
+                        }
+                      }}
+                      title={
+                        empTxCount > 0
+                          ? isAr
+                            ? 'لا يمكن حذف الموظف لوجود معاملات مرتبطة به على النظام'
+                            : 'Cannot delete employee with linked transactions'
+                          : isAr
+                          ? 'حذف الموظف'
+                          : 'Delete employee'
+                      }
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
+                        empTxCount > 0
+                          ? 'text-slate-400 bg-slate-100 dark:bg-slate-800 cursor-not-allowed'
+                          : 'text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40'
+                      }`}
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                       <span>{isAr ? 'حذف' : 'Delete'}</span>
                     </button>
-                  )
-                )}
+                  );
+                })()}
                 <button
                   type="button"
                   onClick={() => setIsModalOpen(false)}
@@ -1061,6 +1149,22 @@ export const HrModule: React.FC = () => {
                 </button>
               </div>
             </div>
+
+            {employeeModalError && (
+              <div className="mx-6 mt-4 flex items-center justify-between gap-2 p-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-300">
+                <div className="flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  <span>{employeeModalError}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setEmployeeModalError('')}
+                  className="p-1 rounded hover:bg-rose-100 dark:hover:bg-rose-900/50"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
 
             {/* Profile Inner Tabs */}
             <div className="flex items-center gap-1 px-6 pt-3 border-b border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/30">
@@ -1889,6 +1993,13 @@ export const HrModule: React.FC = () => {
           </div>
         </div>
       )}
+      <PartyStatementModal
+        isOpen={Boolean(statementEmployee)}
+        partyType="employee"
+        partyId={statementEmployee?.id || ''}
+        partyName={statementEmployee?.name}
+        onClose={() => setStatementEmployee(null)}
+      />
     </div>
   );
 };

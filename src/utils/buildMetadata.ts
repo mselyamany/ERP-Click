@@ -869,3 +869,37 @@ export function executeCustomReport(
 
   return { columns, rows, totals };
 }
+
+export const DOCTYPE_MODULE_MAP: Record<BuildDocTypeKey, string> = {
+  sales_invoice: 'selling',
+  quotation: 'selling',
+  sales_order: 'selling',
+  client: 'selling',
+  purchase_invoice: 'buying',
+  purchase_order: 'buying',
+  supplier: 'buying',
+  item: 'stock',
+  healthcare_service_unit: 'healthcare'
+};
+
+export const REPORT_SOURCE_MODULE_MAP: Record<BuildReportSource, string> = {
+  sales_invoices: 'selling',
+  quotations: 'selling',
+  sales_orders: 'selling',
+  clients: 'selling',
+  purchase_invoices: 'buying',
+  purchase_orders: 'buying',
+  suppliers: 'buying',
+  inventory_items: 'stock',
+  stock_entries: 'stock',
+  payment_entries: 'accounting',
+  journal_entries: 'accounting'
+};
+
+export const REPORT_LOCATION_MODULE_MAP: Partial<Record<BuildReportLocation, string>> = {
+  selling: 'selling',
+  buying: 'buying',
+  stock: 'stock',
+  accounting: 'accounting'
+};
+

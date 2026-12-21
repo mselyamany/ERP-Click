@@ -107,7 +107,7 @@ export const AccountingOverviewSection: React.FC<AccountingOverviewSectionProps>
       {/* 3. المصروفات */}
       <button
         type="button"
-        onClick={() => onNavigateSubTab('payments')}
+        onClick={() => onNavigateSubTab('treasury')}
         className="text-start p-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-rose-300 dark:hover:border-rose-700 rounded-xl shadow-xs transition-colors"
       >
         <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 mb-2">

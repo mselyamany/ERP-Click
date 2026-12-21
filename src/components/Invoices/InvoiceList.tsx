@@ -25,6 +25,7 @@ export const InvoiceList: React.FC<InvoiceListProps> = ({ docType = 'invoice' })
     openInvoiceModal,
     formatCurrency,
     settings,
+    systemSettings,
     hasPermission,
     language
   } = useErp();
@@ -34,7 +35,9 @@ export const InvoiceList: React.FC<InvoiceListProps> = ({ docType = 'invoice' })
   const isAr = language === 'ar';
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | InvoiceStatus | 'return'>('all');
-  const [viewMode, setViewMode] = useState<'cards' | 'table'>('table');
+  const [viewMode, setViewMode] = useState<'cards' | 'table'>(
+    systemSettings?.defaultListView === 'cards' ? 'cards' : 'table'
+  );
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [deleteWarning, setDeleteWarning] = useState('');
 

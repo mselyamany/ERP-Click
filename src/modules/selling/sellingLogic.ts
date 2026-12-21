@@ -21,11 +21,43 @@ export function calculateInvoiceTotals(
   return { subtotal, totalDiscount, netSubtotal, totalTax, grandTotal };
 }
 
+export function getLocalTodayIso(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+    now.getDate()
+  ).padStart(2, '0')}`;
+}
+
+export function resolveEffectiveInvoiceStatus(
+  inv: Pick<Invoice, 'type' | 'status' | 'isReturn' | 'grandTotal' | 'amountPaid' | 'dueDate'>,
+  todayIso: string = getLocalTodayIso()
+): InvoiceStatus {
+  if (inv.type !== 'invoice' || inv.status === 'draft' || inv.status === 'cancelled') {
+    return inv.status;
+  }
+  if (inv.isReturn || inv.grandTotal < 0) {
+    return inv.status;
+  }
+  const totalAbs = Math.abs(inv.grandTotal || 0);
+  const paidAbs = Math.abs(inv.amountPaid || 0);
+  if (totalAbs > 0 && paidAbs >= totalAbs - 0.01) {
+    return 'paid';
+  }
+  const dueDateNormalized = String(inv.dueDate || '').trim().slice(0, 10);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(dueDateNormalized) && dueDateNormalized < todayIso) {
+    return 'overdue';
+  }
+  if (paidAbs > 0.01) {
+    return 'partial';
+  }
+  return inv.status === 'overdue' ? 'sent' : inv.status || 'sent';
+}
+
 export function determineInvoiceStatus(dueDateStr: string, grandTotal: number, amountPaid: number): InvoiceStatus {
   if (amountPaid >= grandTotal && grandTotal > 0) return 'paid';
   if (amountPaid > 0 && amountPaid < grandTotal) return 'partial';
 
-  const today = new Date().toISOString().split('T')[0];
+  const today = getLocalTodayIso();
   if (dueDateStr < today) return 'overdue';
 
   return 'submitted';

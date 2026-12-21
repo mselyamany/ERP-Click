@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useErp } from '../../context/ErpContext';
 import { AccountNode, JournalEntry, PaymentEntry } from './types';
 import { AttachmentItem } from '../../types/erp';
@@ -6,12 +6,16 @@ import { isJournalBalanced } from './accountingLogic';
 import { PartySearchSelect } from '../../components/Common/PartySearchSelect';
 import { AccountingReportsTab } from './AccountingReportsTab';
 import { CostCentersTab } from './CostCentersTab';
-import { FixedAssetsTab } from './FixedAssetsTab';
 import { CompaniesTab } from './CompaniesTab';
 import { GeneralLedgerTab } from './GeneralLedgerTab';
+import { ReceivablesTab, VoucherPreset } from './ReceivablesTab';
+import { PayablesTab } from './PayablesTab';
+import { TreasuryTab } from './TreasuryTab';
+import { CustodyTab, computeCustodyTotals } from './CustodyTab';
+import { VouchersTab } from './VouchersTab';
+import { FixedAssetsTab } from './FixedAssetsTab';
 import { SelectOrAdd } from '../../components/Common/SelectOrAdd';
 import { AttachmentsField } from '../../components/Common/AttachmentsField';
-import { PaymentMethodsManager } from '../../components/Common/PaymentMethodsManager';
 import { SelectionExportBar } from '../../components/Common/SelectionExportBar';
 import { NumericInput } from '../../components/Common/NumericInput';
 import { AccountingOverviewSection } from './AccountingOverviewSection';
@@ -31,13 +35,10 @@ import {
 import {
   BookOpen,
   BookText,
-  CreditCard,
   Plus,
   CheckCircle2,
   Clock,
   FileSpreadsheet,
-  TrendingUp,
-  TrendingDown,
   ChevronRight,
   ChevronDown,
   Trash2,
@@ -50,12 +51,17 @@ import {
   AlertCircle,
   Wallet,
   RotateCcw,
-  Landmark,
   Building2,
   GitBranch,
   Settings,
   Ban,
-  Copy
+  Copy,
+  Users,
+  Truck,
+  ArrowLeftRight,
+  Briefcase,
+  Landmark,
+  Receipt
 } from 'lucide-react';
 
 export const AccountingModule: React.FC = () => {
@@ -91,6 +97,7 @@ export const AccountingModule: React.FC = () => {
     getPaymentMethodLabel,
     expenseCategoryAccounts,
     getExpenseCategoryLabel,
+    custodies,
     fixedAssets,
     accountingSubTab,
     setAccountingSubTab,
@@ -113,24 +120,62 @@ export const AccountingModule: React.FC = () => {
   const activeSubTab = accountingSubTab;
   const setActiveSubTab = setAccountingSubTab;
 
+  type AccountingPillar =
+    | 'receivables'
+    | 'payables'
+    | 'treasury'
+    | 'custody'
+    | 'payments'
+    | 'journals'
+    | 'coa'
+    | 'assets'
+    | 'reports'
+    | 'cost_centers'
+    | 'companies'
+    | 'settings';
+  type CoaInnerTab = 'tree' | 'general_ledger';
+
+  const activePillar: AccountingPillar = useMemo(() => {
+    if (activeSubTab === 'receivables') return 'receivables';
+    if (activeSubTab === 'payables') return 'payables';
+    if (activeSubTab === 'treasury' || activeSubTab === 'payment_methods') return 'treasury';
+    if (activeSubTab === 'custody') return 'custody';
+    if (activeSubTab === 'payments') return 'payments';
+    if (activeSubTab === 'journals' || activeSubTab === 'ledger') return 'journals';
+    if (activeSubTab === 'coa') return 'coa';
+    if (activeSubTab === 'assets') return 'assets';
+    if (activeSubTab === 'reports' || activeSubTab === 'general_ledger') {
+      return canViewAccountingReports ? 'reports' : 'coa';
+    }
+    if (activeSubTab === 'cost_centers') return 'cost_centers';
+    if (activeSubTab === 'companies') return 'companies';
+    if (activeSubTab === 'settings') return canAccessAccountingSettings ? 'settings' : 'coa';
+    return 'coa';
+  }, [activeSubTab, canViewAccountingReports, canAccessAccountingSettings]);
+
+  const [coaSection, setCoaSection] = useState<CoaInnerTab>('tree');
+  const [coaGlAccountId, setCoaGlAccountId] = useState<string>('all');
+
   useEffect(() => {
-    if (
-      (activeSubTab === 'reports' && !canViewAccountingReports) ||
-      (activeSubTab === 'settings' && !canAccessAccountingSettings)
-    ) {
+    if (activeSubTab === 'general_ledger') {
+      if (!canViewAccountingReports) {
+        setCoaSection('general_ledger');
+      }
+    } else if (activeSubTab === 'reports') {
+      if (!canViewAccountingReports) {
+        setActiveSubTab('coa');
+      }
+    } else if (activeSubTab === 'settings' && !canAccessAccountingSettings) {
       setActiveSubTab('coa');
     }
   }, [activeSubTab, canViewAccountingReports, canAccessAccountingSettings, setActiveSubTab]);
+
   const [journalSearch, setJournalSearch] = useState('');
   const [journalViewMode, setJournalViewMode] = useState<'cards' | 'table'>('table');
-  const [paymentSearch, setPaymentSearch] = useState('');
-  const [paymentTypeFilter, setPaymentTypeFilter] = useState<'all' | 'receive' | 'pay'>('all');
-  const [paymentViewMode, setPaymentViewMode] = useState<'cards' | 'table'>('table');
 
   // Selection states for export
   const [selectedAccountIds, setSelectedAccountIds] = useState<Set<string>>(new Set());
   const [selectedJournalIds, setSelectedJournalIds] = useState<Set<string>>(new Set());
-  const [selectedPaymentIds, setSelectedPaymentIds] = useState<Set<string>>(new Set());
 
   // Modals state
   const [isAccountModalOpen, setIsAccountModalOpen] = useState(false);
@@ -158,7 +203,6 @@ export const AccountingModule: React.FC = () => {
   const [journalSaveNotice, setJournalSaveNotice] = useState<string | null>(null);
   const [paymentSaveNotice, setPaymentSaveNotice] = useState<string | null>(null);
   const [journalDeleteWarning, setJournalDeleteWarning] = useState('');
-  const [paymentDeleteWarning, setPaymentDeleteWarning] = useState('');
 
   const openAddAccountModal = (parentId = '', rootType?: AccountNode['rootType'], defaultCode = '') => {
     setEditingAccount(null);
@@ -246,7 +290,7 @@ export const AccountingModule: React.FC = () => {
   ]);
 
   // New Payment Entry Form
-  const [paymentType, setPaymentType] = useState<'receive' | 'pay' | ''>('');
+  const [paymentType, setPaymentType] = useState<'receive' | 'pay' | 'transfer' | ''>('');
   const [paymentPartyType, setPaymentPartyType] = useState<'client' | 'supplier' | 'employee' | 'other' | ''>('');
   const [paymentPartyId, setPaymentPartyId] = useState('');
   const [paymentPartyName, setPaymentPartyName] = useState('');
@@ -257,6 +301,12 @@ export const AccountingModule: React.FC = () => {
   const [paymentDate, setPaymentDate] = useState(new Date().toISOString().split('T')[0]);
   const [paymentMode, setPaymentMode] = useState<string>('');
   const [paymentBankOrCashId, setPaymentBankOrCashId] = useState('');
+  const [paymentTargetBankOrCashId, setPaymentTargetBankOrCashId] = useState('');
+  const [paymentLinkedDoc, setPaymentLinkedDoc] = useState<{
+    linkedInvoiceId?: string;
+    linkedInvoiceNumber?: string;
+    linkedDocType?: 'sales_invoice' | 'purchase_invoice';
+  }>({});
   const [paymentRef, setPaymentRef] = useState('');
   const [paymentRemarks, setPaymentRemarks] = useState('');
   const [paymentAttachments, setPaymentAttachments] = useState<AttachmentItem[]>([]);
@@ -266,6 +316,29 @@ export const AccountingModule: React.FC = () => {
 
   const buildDefaultPaymentRemarks = useCallback(() => {
     if (!paymentType) return '';
+
+    const parsedAmount = parseFloat(paymentAmount);
+    const hasValidAmount = !isNaN(parsedAmount) && parsedAmount > 0;
+    const formattedAmountText = hasValidAmount ? formatCurrency(parsedAmount) : '';
+
+    if (paymentType === 'transfer') {
+      const fromAcc = chartOfAccounts.find(a => a.id === paymentBankOrCashId);
+      const toAcc = chartOfAccounts.find(a => a.id === paymentTargetBankOrCashId);
+      const fromName = fromAcc ? (isAr ? fromAcc.nameAr : fromAcc.nameEn || fromAcc.nameAr) : '';
+      const toName = toAcc ? (isAr ? toAcc.nameAr : toAcc.nameEn || toAcc.nameAr) : '';
+      if (isAr) {
+        const parts: string[] = ['نقل داخلي'];
+        if (fromName) parts.push(`من ${fromName}`);
+        if (toName) parts.push(`إلى ${toName}`);
+        if (formattedAmountText) parts.push(`بمبلغ ${formattedAmountText}`);
+        return parts.length > 1 ? parts.join(' ') : '';
+      }
+      const parts: string[] = ['Internal transfer'];
+      if (fromName) parts.push(`from ${fromName}`);
+      if (toName) parts.push(`to ${toName}`);
+      if (formattedAmountText) parts.push(`amount ${formattedAmountText}`);
+      return parts.length > 1 ? parts.join(' ') : '';
+    }
 
     let resolvedPartyName = paymentPartyName.trim();
     if (paymentPartyType === 'client') {
@@ -292,9 +365,6 @@ export const AccountingModule: React.FC = () => {
       other: ''
     };
 
-    const parsedAmount = parseFloat(paymentAmount);
-    const hasValidAmount = !isNaN(parsedAmount) && parsedAmount > 0;
-    const formattedAmountText = hasValidAmount ? formatCurrency(parsedAmount) : '';
     const methodLabel = paymentMode ? getPaymentMethodLabel(paymentMode) : '';
     const categoryLabel =
       paymentType === 'pay' && paymentCategory ? getExpenseCategoryLabel(paymentCategory) : '';
@@ -350,6 +420,9 @@ export const AccountingModule: React.FC = () => {
     paymentAmount,
     paymentMode,
     paymentCategory,
+    paymentBankOrCashId,
+    paymentTargetBankOrCashId,
+    chartOfAccounts,
     clients,
     suppliers,
     employees,
@@ -626,7 +699,8 @@ export const AccountingModule: React.FC = () => {
     const liveCurrent = editingJournal
       ? journalEntries.find(j => j.id === editingJournal.id) || editingJournal
       : null;
-    if (!liveCurrent || liveCurrent.status !== 'draft' || !canPostAccounting) return;
+    if (!canPostAccounting) return;
+    if (liveCurrent && liveCurrent.status !== 'draft') return;
 
     if (journalLines.some(l => !l.accountId)) {
       setJournalFormError(isAr ? 'يرجى اختيار الحساب المحاسبي لجميع أسطر القيد.' : 'Please select a ledger account for all lines.');
@@ -639,8 +713,7 @@ export const AccountingModule: React.FC = () => {
 
     const fields = buildJournalFields();
     if (liveCurrent) {
-      updateJournalEntry(liveCurrent.id, fields);
-      confirmJournalEntry(liveCurrent.id);
+      updateJournalEntry(liveCurrent.id, { ...fields, status: 'submitted' });
       setEditingJournal({ ...liveCurrent, ...fields, status: 'submitted' });
     } else {
       const created = addJournalEntry({
@@ -654,21 +727,44 @@ export const AccountingModule: React.FC = () => {
     setTimeout(() => setJournalSaveNotice(null), 3500);
   };
 
-  const openAddPaymentModal = (defaultType?: 'receive' | 'pay') => {
-    const chosenType = defaultType || (paymentTypeFilter !== 'all' ? paymentTypeFilter : '');
+  const openAddPaymentModal = (preset?: VoucherPreset) => {
     const defBranch = branches.find(b => b.isActive && b.isDefault) || branches.find(b => b.isActive);
+    const defaultCashOrBank =
+      chartOfAccounts.find(a => !a.isGroup && a.code === '1110') ||
+      chartOfAccounts.find(a => !a.isGroup && a.code === '1120') ||
+      chartOfAccounts.find(
+        a =>
+          !a.isGroup &&
+          a.rootType === 'Asset' &&
+          a.code !== '1130' &&
+          a.code !== '1140' &&
+          a.code !== '1150' &&
+          a.code !== '1160' &&
+          !a.code.startsWith('12')
+      );
+    const defaultMethod = paymentMethods.find(pm => pm.isActive);
+
     setEditingPayment(null);
-    setPaymentType(chosenType);
-    setPaymentPartyType('');
-    setPaymentPartyId('');
-    setPaymentPartyName('');
+    setPaymentType(preset?.type || '');
+    setPaymentPartyType(preset?.partyType || (preset?.type === 'transfer' ? 'other' : ''));
+    setPaymentPartyId(preset?.partyId || '');
+    setPaymentPartyName(preset?.partyName || '');
     setPaymentCategory('');
     setPaymentBranchId(defBranch?.id || '');
     setPaymentCostCenterId(defBranch?.costCenterId || '');
-    setPaymentAmount('');
+    setPaymentAmount(preset?.amount ? String(preset.amount) : '');
     setPaymentDate(new Date().toISOString().split('T')[0]);
-    setPaymentMode('');
-    setPaymentBankOrCashId('');
+    setPaymentMode(preset?.type && preset.type !== 'transfer' ? defaultMethod?.id || 'cash' : '');
+    setPaymentBankOrCashId(
+      preset?.bankOrCashAccountId ||
+        (preset?.type ? defaultCashOrBank?.id || '' : '')
+    );
+    setPaymentTargetBankOrCashId('');
+    setPaymentLinkedDoc({
+      linkedInvoiceId: preset?.linkedInvoiceId,
+      linkedInvoiceNumber: preset?.linkedInvoiceNumber,
+      linkedDocType: preset?.linkedDocType
+    });
     setPaymentRef('');
     setPaymentRemarks('');
     setPaymentAttachments([]);
@@ -691,6 +787,12 @@ export const AccountingModule: React.FC = () => {
     setPaymentDate(payment.date);
     setPaymentMode(resolvePaymentMethodId(payment.modeOfPayment));
     setPaymentBankOrCashId(payment.bankOrCashAccountId || '');
+    setPaymentTargetBankOrCashId(payment.targetBankOrCashAccountId || '');
+    setPaymentLinkedDoc({
+      linkedInvoiceId: payment.linkedInvoiceId,
+      linkedInvoiceNumber: payment.linkedInvoiceNumber,
+      linkedDocType: payment.linkedDocType
+    });
     setPaymentRef(payment.referenceNumber || '');
     setPaymentRemarks(payment.remarks || '');
     setPaymentAttachments(payment.attachments || []);
@@ -709,75 +811,69 @@ export const AccountingModule: React.FC = () => {
     }
   }, [focusedPaymentId, paymentEntries]);
 
-  const handleDeleteSelectedPayments = () => {
-    const idsToDelete = filteredPayments.filter(p => selectedPaymentIds.has(p.id)).map(p => p.id);
-    if (idsToDelete.length === 0) return;
-    setPaymentDeleteWarning('');
-    const deletedIds: string[] = [];
-    let mustCancelCount = 0;
-    let noPermCount = 0;
-    idsToDelete.forEach(id => {
-      const res = deletePaymentEntry(id);
-      if (res.ok) deletedIds.push(id);
-      else if (res.reason === 'must_cancel_first') mustCancelCount += 1;
-      else if (res.reason === 'no_permission') noPermCount += 1;
-    });
-    const warnings: string[] = [];
-    if (noPermCount > 0) {
-      warnings.push(
-        isAr ? 'ليست لديك صلاحية حذف السندات المالية.' : 'You do not have permission to delete payment vouchers.'
-      );
-    }
-    if (mustCancelCount > 0) {
-      warnings.push(
-        isAr
-          ? `تم تخطي حذف ${mustCancelCount} سند معتمد — يجب إلغاء السند أولاً قبل حذفه.`
-          : `Skipped ${mustCancelCount} confirmed voucher(s) — cancel vouchers before deleting.`
-      );
-    }
-    if (warnings.length > 0) {
-      setPaymentDeleteWarning(warnings.join(' '));
-    }
-    setSelectedPaymentIds(prev => {
-      const next = new Set(prev);
-      deletedIds.forEach(id => next.delete(id));
-      return next;
-    });
-  };
-
   const buildAndValidatePaymentFields = () => {
     if (!paymentType) {
-      setPaymentFormError(isAr ? 'يرجى اختيار نوع السند (سند قبض أو سند صرف).' : 'Please select voucher type.');
+      setPaymentFormError(
+        isAr ? 'يرجى اختيار نوع السند (قبض أو صرف أو نقل داخلي).' : 'Please select voucher type.'
+      );
       return null;
     }
-    if (!paymentPartyType) {
-      setPaymentFormError(isAr ? 'يرجى اختيار نوع الطرف.' : 'Please select party type.');
-      return null;
-    }
-    if ((paymentPartyType === 'client' || paymentPartyType === 'supplier' || paymentPartyType === 'employee') && !paymentPartyId) {
-      setPaymentFormError(isAr ? 'يرجى اختيار الطرف أو إضافة طرف جديد.' : 'Please select or add a party.');
-      return null;
-    }
-    if (paymentPartyType === 'other' && !paymentPartyName.trim()) {
-      setPaymentFormError(isAr ? 'يرجى إدخال اسم الطرف.' : 'Please enter party name.');
-      return null;
-    }
+
     const parsedPaymentAmount = parseFloat(paymentAmount);
     if (isNaN(parsedPaymentAmount) || parsedPaymentAmount <= 0) {
       setPaymentFormError(isAr ? 'يرجى إدخال مبلغ صحيح أكبر من صفر.' : 'Please enter a valid amount greater than 0.');
       return null;
     }
-    if (!paymentMode) {
-      setPaymentFormError(isAr ? 'يرجى اختيار طريقة السداد.' : 'Please select payment mode.');
-      return null;
-    }
+
     if (!paymentBankOrCashId) {
-      setPaymentFormError(isAr ? 'يرجى اختيار حساب الخزينة أو البنك.' : 'Please select cash or bank account.');
+      setPaymentFormError(
+        paymentType === 'transfer'
+          ? isAr ? 'يرجى اختيار حساب الخزينة / البنك المحوّل منه.' : 'Please select source cash/bank account.'
+          : isAr ? 'يرجى اختيار حساب الخزينة أو البنك.' : 'Please select cash or bank account.'
+      );
       return null;
     }
 
+    if (paymentType === 'transfer') {
+      if (!paymentTargetBankOrCashId) {
+        setPaymentFormError(
+          isAr ? 'يرجى اختيار حساب الخزينة / البنك المحوّل إليه.' : 'Please select destination cash/bank account.'
+        );
+        return null;
+      }
+      if (paymentBankOrCashId === paymentTargetBankOrCashId) {
+        setPaymentFormError(
+          isAr ? 'لا يمكن التحويل من نفس الحساب إلى نفسه.' : 'Source and destination accounts must be different.'
+        );
+        return null;
+      }
+    } else {
+      if (!paymentPartyType) {
+        setPaymentFormError(isAr ? 'يرجى اختيار نوع الطرف.' : 'Please select party type.');
+        return null;
+      }
+      if ((paymentPartyType === 'client' || paymentPartyType === 'supplier' || paymentPartyType === 'employee') && !paymentPartyId) {
+        setPaymentFormError(isAr ? 'يرجى اختيار الطرف أو إضافة طرف جديد.' : 'Please select or add a party.');
+        return null;
+      }
+      if (paymentPartyType === 'other' && !paymentPartyName.trim()) {
+        setPaymentFormError(isAr ? 'يرجى إدخال اسم الطرف.' : 'Please enter party name.');
+        return null;
+      }
+      if (!paymentMode) {
+        setPaymentFormError(isAr ? 'يرجى اختيار طريقة السداد.' : 'Please select payment mode.');
+        return null;
+      }
+    }
+
     let partyDisplay = paymentPartyName;
-    if (paymentPartyType === 'client') {
+    if (paymentType === 'transfer') {
+      const fromAcc = chartOfAccounts.find(a => a.id === paymentBankOrCashId);
+      const toAcc = chartOfAccounts.find(a => a.id === paymentTargetBankOrCashId);
+      const fromLabel = fromAcc ? (isAr ? fromAcc.nameAr : fromAcc.nameEn || fromAcc.nameAr) : '';
+      const toLabel = toAcc ? (isAr ? toAcc.nameAr : toAcc.nameEn || toAcc.nameAr) : '';
+      partyDisplay = `${fromLabel} ← ${toLabel}`;
+    } else if (paymentPartyType === 'client') {
       const c = clients.find(cl => cl.id === paymentPartyId);
       if (c) partyDisplay = c.name;
     } else if (paymentPartyType === 'supplier') {
@@ -805,27 +901,32 @@ export const AccountingModule: React.FC = () => {
         : undefined
     };
 
+    const resolvedMode =
+      paymentMode || paymentMethods.find(pm => pm.isActive)?.id || 'bank';
+
     return {
       companyId: activeCompany.id,
       type: paymentType,
-      partyType: paymentPartyType,
-      partyId: paymentPartyId || undefined,
+      partyType: (paymentType === 'transfer' ? 'other' : paymentPartyType) as 'client' | 'supplier' | 'employee' | 'other',
+      partyId: paymentType === 'transfer' ? undefined : (paymentPartyId || undefined),
       partyName: partyDisplay || (isAr ? 'طرف عام' : 'General Party'),
       category: paymentType === 'pay' ? (paymentCategory || undefined) : undefined,
       ...ccFields,
       ...paymentBranchFields,
       amount: parsedPaymentAmount,
       date: paymentDate,
-      modeOfPayment: paymentMode,
+      modeOfPayment: resolvedMode,
       bankOrCashAccountId: paymentBankOrCashId,
+      targetBankOrCashAccountId: paymentType === 'transfer' ? paymentTargetBankOrCashId : undefined,
+      ...(paymentType === 'transfer' ? {} : paymentLinkedDoc),
       referenceNumber: paymentRef,
       remarks: paymentRemarks,
       attachments: paymentAttachments
     };
   };
 
-  const handleSavePayment = (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSavePayment = (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
     setPaymentFormError(null);
     if (editingPayment) {
       const liveCurrent = paymentEntries.find(p => p.id === editingPayment.id) || editingPayment;
@@ -846,7 +947,7 @@ export const AccountingModule: React.FC = () => {
       updatePaymentEntry(editingPayment.id, fields);
       setEditingPayment({ ...editingPayment, ...fields });
     } else {
-      const prefix = fields.type === 'receive' ? 'REC' : 'PAY';
+      const prefix = fields.type === 'receive' ? 'REC' : fields.type === 'transfer' ? 'TRF' : 'PAY';
       const created = addPaymentEntry({
         ...fields,
         paymentNumber: `${prefix}-${Date.now().toString().slice(-4)}`,
@@ -854,26 +955,31 @@ export const AccountingModule: React.FC = () => {
       });
       setEditingPayment(created);
     }
-    setPaymentSaveNotice(isAr ? 'تم حفظ المسودة بنجاح — اضغط «اعتماد السند» بالأعلى للتثبيت.' : 'Draft saved — click Confirm above.');
+    setPaymentSaveNotice(isAr ? 'تم حفظ المسودة بنجاح — اضغط «اعتماد السند» لتحديث الأرصدة.' : 'Draft saved — click Confirm to post balances.');
     setTimeout(() => setPaymentSaveNotice(null), 3500);
   };
 
-  const handleSubmitAndConfirmPayment = () => {
+  const handleSubmitAndConfirmPayment = (closeAfter = false) => {
     setPaymentFormError(null);
+    if (!canPostAccounting) {
+      setPaymentFormError(
+        isAr ? 'ليست لديك صلاحية اعتماد وترحيل السندات المالية.' : 'You do not have permission to post vouchers.'
+      );
+      return;
+    }
     const liveCurrent = editingPayment
       ? paymentEntries.find(p => p.id === editingPayment.id) || editingPayment
       : null;
-    if (!liveCurrent || liveCurrent.status !== 'draft' || !canPostAccounting) return;
+    if (liveCurrent && liveCurrent.status !== 'draft') return;
 
     const fields = buildAndValidatePaymentFields();
     if (!fields) return;
 
     if (liveCurrent) {
-      updatePaymentEntry(liveCurrent.id, fields);
-      confirmPaymentEntry(liveCurrent.id);
+      updatePaymentEntry(liveCurrent.id, { ...fields, status: 'confirmed' });
       setEditingPayment({ ...liveCurrent, ...fields, status: 'confirmed' });
     } else {
-      const prefix = fields.type === 'receive' ? 'REC' : 'PAY';
+      const prefix = fields.type === 'receive' ? 'REC' : fields.type === 'transfer' ? 'TRF' : 'PAY';
       const created = addPaymentEntry({
         ...fields,
         paymentNumber: `${prefix}-${Date.now().toString().slice(-4)}`,
@@ -881,7 +987,13 @@ export const AccountingModule: React.FC = () => {
       });
       setEditingPayment(created);
     }
-    setPaymentSaveNotice(isAr ? 'تم اعتماد السند وتأكيد أثره المالي وقفله من التعديل.' : 'Voucher confirmed and locked.');
+    if (closeAfter) {
+      setIsPaymentModalOpen(false);
+      setEditingPayment(null);
+      setPaymentSaveNotice(null);
+      return;
+    }
+    setPaymentSaveNotice(isAr ? 'تم اعتماد السند وتحديث الأرصدة المرتبطة وقفله من التعديل.' : 'Voucher confirmed, balances updated, and locked.');
     setTimeout(() => setPaymentSaveNotice(null), 3500);
   };
 
@@ -913,16 +1025,6 @@ export const AccountingModule: React.FC = () => {
       j.remarks.toLowerCase().includes(journalSearch.toLowerCase()) ||
       (j.reference && j.reference.toLowerCase().includes(journalSearch.toLowerCase()))
   );
-
-  const filteredPayments = paymentEntries.filter(p => {
-    if (paymentTypeFilter !== 'all' && p.type !== paymentTypeFilter) return false;
-    const q = paymentSearch.toLowerCase();
-    return (
-      p.paymentNumber.toLowerCase().includes(q) ||
-      p.partyName.toLowerCase().includes(q) ||
-      (p.remarks && p.remarks.toLowerCase().includes(q))
-    );
-  });
 
   const handleExportAccounts = (format: 'excel' | 'pdf') => {
     const target = getExportRecords(chartOfAccounts, selectedAccountIds);
@@ -1018,56 +1120,6 @@ export const AccountingModule: React.FC = () => {
     }
   };
 
-  const handleExportPayments = (format: 'excel' | 'pdf') => {
-    const target = getExportRecords(filteredPayments, selectedPaymentIds);
-    const columns = [
-      { header: isAr ? 'رقم السند' : 'Voucher #', key: 'paymentNumber' },
-      { header: isAr ? 'النوع' : 'Type', key: 'type' },
-      { header: isAr ? 'التاريخ' : 'Date', key: 'date' },
-      { header: isAr ? 'الطرف' : 'Party', key: 'partyName' },
-      { header: isAr ? 'البند' : 'Category', key: 'category' },
-      { header: isAr ? 'طريقة السداد' : 'Method', key: 'mode' },
-      { header: isAr ? 'المبلغ' : 'Amount', key: 'amount' },
-      { header: isAr ? 'الحالة' : 'Status', key: 'status' },
-      { header: isAr ? 'ملاحظات' : 'Remarks', key: 'remarks' }
-    ];
-    const rows = target.map(p => ({
-      paymentNumber: p.paymentNumber,
-      type: p.type === 'receive' ? (isAr ? 'سند قبض' : 'Receipt') : isAr ? 'سند صرف' : 'Payment',
-      date: p.date,
-      partyName: p.partyName,
-      category: p.category ? getExpenseCategoryLabel(p.category) : '—',
-      mode: getPaymentMethodLabel(p.modeOfPayment),
-      amount: format === 'pdf' ? formatCurrency(p.amount) : p.amount,
-      status:
-        p.status === 'cancelled'
-          ? isAr ? 'ملغي' : 'Cancelled'
-          : p.status === 'draft'
-          ? isAr ? 'مسودة' : 'Draft'
-          : isAr ? 'مؤكد' : 'Confirmed',
-      remarks: p.remarks || '—'
-    }));
-    if (format === 'excel') {
-      exportToExcel({
-        fileName: isAr ? 'سندات_القبض_والصرف' : 'payment_vouchers',
-        sheetName: isAr ? 'السندات' : 'Vouchers',
-        columns,
-        rows,
-        isAr
-      });
-    } else {
-      triggerPdfExport({
-        title: isAr ? 'سندات القبض والصرف' : 'Payment & Receipt Vouchers',
-        companyName: isAr ? settings.name : settings.nameEn || settings.name,
-        companyNameEn: settings.nameEn,
-        taxNumber: settings.taxNumber,
-        isAr,
-        columns,
-        rows
-      });
-    }
-  };
-
   const renderAccountTree = (parentId?: string, depth = 0) => {
     const children = chartOfAccounts.filter(n => n.parentId === parentId);
     if (children.length === 0) return null;
@@ -1139,6 +1191,22 @@ export const AccountingModule: React.FC = () => {
             <td className="py-3 px-4 text-xs font-mono font-semibold text-end text-slate-900 dark:text-white tabular-nums">
               {formatCurrency(node.balance)}
             </td>
+            <td className="py-3 px-3 text-center" onClick={e => e.stopPropagation()}>
+              {!node.isGroup && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCoaGlAccountId(node.id);
+                    setCoaSection('general_ledger');
+                  }}
+                  title={isAr ? 'عرض دفتر الأستاذ لهذا الحساب' : 'View General Ledger for this account'}
+                  className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 rounded-md transition-colors whitespace-nowrap"
+                >
+                  <BookText className="w-3.5 h-3.5" />
+                  <span>{isAr ? 'الأستاذ' : 'GL'}</span>
+                </button>
+              )}
+            </td>
           </tr>
           {isExpanded && renderAccountTree(node.id, depth + 1)}
         </React.Fragment>
@@ -1151,27 +1219,176 @@ export const AccountingModule: React.FC = () => {
       {/* 1. TOP MODULE KPIS & CHARTS */}
       <AccountingOverviewSection onNavigateSubTab={setActiveSubTab} />
 
-      {/* 2. Accounting Navigation Shortcut Tiles */}
+      {/* 2. Clean Standalone ERP Accounting Navigation */}
       <ModuleSubTabsBar
-        activeId={activeSubTab}
-        onSelect={setActiveSubTab}
+        activeId={activePillar}
+        onSelect={tab => {
+          if (tab === 'coa') setCoaSection('tree');
+          setActiveSubTab(tab);
+        }}
         items={[
-          { id: 'coa' as const, label: isAr ? 'دليل الحسابات' : 'Chart of Accounts', icon: BookOpen, count: chartOfAccounts.length, visible: true },
-          { id: 'journals' as const, label: isAr ? 'قيود اليومية' : 'Journal Entries', icon: FileSpreadsheet, count: journalEntries.length, visible: true },
-          { id: 'general_ledger' as const, label: isAr ? 'دفتر الأستاذ العام' : 'General Ledger', icon: BookText, visible: true },
-          { id: 'payments' as const, label: isAr ? 'السندات' : 'Vouchers', icon: CreditCard, count: paymentEntries.length, visible: true },
-          { id: 'payment_methods' as const, label: isAr ? 'طرق السداد' : 'Payment Methods', icon: Wallet, count: paymentMethods.length, visible: true },
-          { id: 'assets' as const, label: isAr ? 'الأصول الثابتة' : 'Fixed Assets', icon: Landmark, count: fixedAssets.length, visible: true },
-          { id: 'cost_centers' as const, label: isAr ? 'مراكز التكلفة' : 'Cost Centers', icon: Target, count: costCenters.length, visible: true },
-          { id: 'companies' as const, label: isAr ? 'الشركات والفروع' : 'Companies & Branches', icon: Building2, count: allowedCompanies.length, visible: true },
-          { id: 'reports' as const, label: isAr ? 'تقارير المحاسبة' : 'Accounting Reports', icon: BarChart3, visible: canViewAccountingReports },
-          { id: 'settings' as const, label: isAr ? 'الإعدادات' : 'Settings', icon: Settings, visible: canAccessAccountingSettings }
+          {
+            id: 'coa' as const,
+            label: isAr ? 'دليل الحسابات' : 'Chart of Accounts',
+            icon: BookOpen,
+            count: chartOfAccounts.length,
+            visible: true
+          },
+          {
+            id: 'receivables' as const,
+            label: isAr ? 'حسابات مدينة' : 'Receivables',
+            icon: Users,
+            count: clients.length,
+            visible: true
+          },
+          {
+            id: 'payables' as const,
+            label: isAr ? 'حسابات دائنة' : 'Payables',
+            icon: Truck,
+            count: suppliers.length,
+            visible: true
+          },
+          {
+            id: 'treasury' as const,
+            label: isAr ? 'الخزنة' : 'Treasury',
+            icon: Wallet,
+            visible: true
+          },
+          {
+            id: 'custody' as const,
+            label: isAr ? 'العهد' : 'Custody',
+            icon: Briefcase,
+            count: custodies.filter(
+              c =>
+                c.status !== 'closed' &&
+                ((c.custodyKind || 'cash') === 'asset' || computeCustodyTotals(c).remaining > 0.01)
+            ).length,
+            visible: true
+          },
+          {
+            id: 'payments' as const,
+            label: isAr ? 'السندات' : 'Vouchers',
+            icon: Receipt,
+            count: paymentEntries.length,
+            visible: true
+          },
+          {
+            id: 'journals' as const,
+            label: isAr ? 'قيود اليومية' : 'Journals',
+            icon: FileSpreadsheet,
+            count: journalEntries.length,
+            visible: true
+          },
+          {
+            id: 'assets' as const,
+            label: isAr ? 'الأصول الثابتة' : 'Fixed Assets',
+            icon: Landmark,
+            count: fixedAssets.length,
+            visible: true
+          },
+          {
+            id: 'reports' as const,
+            label: isAr ? 'التقارير المالية' : 'Financial Reports',
+            icon: BarChart3,
+            visible: canViewAccountingReports
+          },
+          {
+            id: 'cost_centers' as const,
+            label: isAr ? 'مراكز التكلفة' : 'Cost Centers',
+            icon: Target,
+            count: costCenters.length,
+            visible: true
+          },
+          {
+            id: 'companies' as const,
+            label: isAr ? 'الشركات' : 'Companies',
+            icon: Building2,
+            count: allowedCompanies.length,
+            visible: true
+          },
+          {
+            id: 'settings' as const,
+            label: isAr ? 'الإعدادات' : 'Settings',
+            icon: Settings,
+            visible: canAccessAccountingSettings
+          }
         ].filter(item => item.visible)}
       />
 
-      {/* SUB-TAB 1: CHART OF ACCOUNTS */}
-      {activeSubTab === 'coa' && (
-        <div className="p-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl space-y-4">
+      {/* SECTION 1: RECEIVABLES (الحسابات المدينة) */}
+      {activePillar === 'receivables' && (
+        <ReceivablesTab
+          initialSection="balances"
+          onOpenPaymentModal={openAddPaymentModal}
+          onEditPayment={openEditPaymentModal}
+        />
+      )}
+
+      {/* SECTION 2: PAYABLES (الحسابات الدائنة) */}
+      {activePillar === 'payables' && (
+        <PayablesTab
+          initialSection="balances"
+          onOpenPaymentModal={openAddPaymentModal}
+          onEditPayment={openEditPaymentModal}
+        />
+      )}
+
+      {/* SECTION 3: TREASURY (الخزنة وكشف حساب الخزنة) */}
+      {activePillar === 'treasury' && (
+        <TreasuryTab
+          initialSection={activeSubTab === 'payment_methods' ? 'payment_methods' : 'movements'}
+          onOpenPaymentModal={openAddPaymentModal}
+          onEditPayment={openEditPaymentModal}
+        />
+      )}
+
+      {/* SECTION 4: CUSTODY (العهد - قسم منفصل) */}
+      {activePillar === 'custody' && <CustodyTab />}
+
+      {/* SECTION 5: VOUCHERS (السندات - قسم منفصل) */}
+      {activePillar === 'payments' && (
+        <VouchersTab
+          onOpenPaymentModal={openAddPaymentModal}
+          onEditPayment={openEditPaymentModal}
+        />
+      )}
+
+      {/* SECTION 6: CHART OF ACCOUNTS + GENERAL LEDGER (دليل الحسابات) */}
+      {activePillar === 'coa' && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-1.5 p-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">
+            <button
+              type="button"
+              onClick={() => setCoaSection('tree')}
+              className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
+                coaSection === 'tree'
+                  ? 'bg-indigo-600 text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <BookOpen className="w-3.5 h-3.5 shrink-0" />
+              <span>{isAr ? 'شجرة دليل الحسابات' : 'Chart of Accounts'}</span>
+              <span className="font-mono text-[10px] opacity-80">({chartOfAccounts.length})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setCoaGlAccountId('all');
+                setCoaSection('general_ledger');
+              }}
+              className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
+                coaSection === 'general_ledger'
+                  ? 'bg-indigo-600 text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <BookText className="w-3.5 h-3.5 shrink-0" />
+              <span>{isAr ? 'دفتر الأستاذ العام' : 'General Ledger'}</span>
+            </button>
+          </div>
+
+          {coaSection === 'tree' && (
+            <div className="p-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
             <div>
               <h3 className="text-sm font-bold text-slate-900 dark:text-white">
@@ -1268,16 +1485,23 @@ export const AccountingModule: React.FC = () => {
                   <th className="py-2.5 px-4 text-start font-semibold">{isAr ? 'اسم الحساب / الكود' : 'Account Name & Code'}</th>
                   <th className="py-2.5 px-4 text-start font-semibold">{isAr ? 'التصنيف' : 'Classification'}</th>
                   <th className="py-2.5 px-4 text-end font-semibold">{isAr ? 'الرصيد الدفتري' : 'Ledger Balance'}</th>
+                  <th className="py-2.5 px-3 text-center font-semibold w-24">{isAr ? 'دفتر الأستاذ' : 'Ledger'}</th>
                 </tr>
               </thead>
               <tbody>{renderAccountTree(undefined, 0)}</tbody>
             </table>
           </div>
+            </div>
+          )}
+
+          {coaSection === 'general_ledger' && (
+            <GeneralLedgerTab initialViewMode="gl" initialAccountId={coaGlAccountId} />
+          )}
         </div>
       )}
 
-      {/* SUB-TAB 2: JOURNAL ENTRIES */}
-      {activeSubTab === 'journals' && (
+      {/* SECTION 7: JOURNAL ENTRIES (قيود اليومية - قسم منفصل) */}
+      {activePillar === 'journals' && (
         <div className="space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">
             <div className="relative flex-1 max-w-md">
@@ -1555,379 +1779,22 @@ export const AccountingModule: React.FC = () => {
         </div>
       )}
 
-      {/* SUB-TAB 3: PAYMENT ENTRIES (سندات القبض والصرف والمصروفات) */}
-      {activeSubTab === 'payments' && (
-        <div className="space-y-4">
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 p-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">
-            <div className="flex flex-col sm:flex-row sm:items-center gap-3 flex-1">
-              <div className="relative flex-1 max-w-md">
-                <Search className={`w-4 h-4 absolute top-1/2 -translate-y-1/2 text-slate-400 ${isAr ? 'right-3' : 'left-3'}`} />
-                <input
-                  type="text"
-                  value={paymentSearch}
-                  onChange={e => setPaymentSearch(e.target.value)}
-                  placeholder={isAr ? 'بحث برقم السند أو الطرف أو الملاحظات...' : 'Search voucher number or party...'}
-                  className={`w-full py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white placeholder-slate-400 ${
-                    isAr ? 'pr-9 pl-3' : 'pl-9 pr-3'
-                  }`}
-                />
-              </div>
+      {/* SECTION 8: FIXED ASSETS (الأصول الثابتة - قسم منفصل) */}
+      {activePillar === 'assets' && <FixedAssetsTab />}
 
-              {/* Voucher Type Filter */}
-              <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg self-start sm:self-auto">
-                <button
-                  onClick={() => setPaymentTypeFilter('all')}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
-                    paymentTypeFilter === 'all'
-                      ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                  }`}
-                >
-                  {isAr ? 'الكل' : 'All'}
-                </button>
-                <button
-                  onClick={() => setPaymentTypeFilter('receive')}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
-                    paymentTypeFilter === 'receive'
-                      ? 'bg-white dark:bg-slate-700 text-emerald-700 dark:text-emerald-400 shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                  }`}
-                >
-                  {isAr ? 'سند قبض' : 'Receipts'}
-                </button>
-                <button
-                  onClick={() => setPaymentTypeFilter('pay')}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
-                    paymentTypeFilter === 'pay'
-                      ? 'bg-white dark:bg-slate-700 text-rose-700 dark:text-rose-400 shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                  }`}
-                >
-                  {isAr ? 'سند صرف' : 'Payments'}
-                </button>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <div className="flex items-center bg-slate-100 dark:bg-slate-800 p-1 rounded-lg">
-                <button
-                  onClick={() => setPaymentViewMode('table')}
-                  title={isAr ? 'عرض الجدول' : 'Table View'}
-                  className={`p-1.5 rounded-md transition-colors ${
-                    paymentViewMode === 'table'
-                      ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
-                      : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
-                  }`}
-                >
-                  <List className="w-4 h-4" />
-                </button>
-                <button
-                  onClick={() => setPaymentViewMode('cards')}
-                  title={isAr ? 'عرض الكروت' : 'Cards View'}
-                  className={`p-1.5 rounded-md transition-colors ${
-                    paymentViewMode === 'cards'
-                      ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
-                      : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
-                  }`}
-                >
-                  <LayoutGrid className="w-4 h-4" />
-                </button>
-              </div>
-
-              <button
-                onClick={() => openAddPaymentModal()}
-                className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg transition-colors shadow-xs"
-              >
-                <Plus className="w-4 h-4" />
-                <span>{isAr ? 'إضافة سند' : 'Add Payment'}</span>
-              </button>
-            </div>
-          </div>
-
-          {paymentDeleteWarning && (
-            <div className="flex items-center justify-between gap-2 p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200">
-              <div className="flex items-center gap-2 font-semibold">
-                <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
-                <span>{paymentDeleteWarning}</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPaymentDeleteWarning('')}
-                className="p-1 rounded hover:bg-amber-100 dark:hover:bg-amber-900/50"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          )}
-
-          <SelectionExportBar
-            totalCount={filteredPayments.length}
-            selectedCount={selectedPaymentIds.size}
-            onToggleSelectAll={() =>
-              toggleAllInList(
-                setSelectedPaymentIds,
-                filteredPayments.map(p => p.id),
-                selectedPaymentIds
-              )
-            }
-            onClearSelection={() => setSelectedPaymentIds(new Set())}
-            onExportExcel={() => handleExportPayments('excel')}
-            onExportPdf={() => handleExportPayments('pdf')}
-            onDeleteSelected={canDeleteAccounting ? handleDeleteSelectedPayments : undefined}
-            isAr={isAr}
-          />
-
-          {paymentViewMode === 'cards' ? (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {filteredPayments.map(payment => {
-                const isDraft = payment.status === 'draft';
-                const isSelected = selectedPaymentIds.has(payment.id);
-                return (
-                  <div
-                    key={payment.id}
-                    onClick={() => openEditPaymentModal(payment)}
-                    className={`cursor-pointer p-4 bg-white dark:bg-slate-900 border rounded-xl space-y-3 transition-colors shadow-xs ${
-                      isSelected
-                        ? 'border-indigo-500 ring-1 ring-indigo-500/30 bg-indigo-50/20 dark:bg-indigo-950/20'
-                        : 'border-slate-200 dark:border-slate-800 hover:border-indigo-300 dark:hover:border-indigo-700'
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-start gap-2">
-                        <input
-                          type="checkbox"
-                          checked={isSelected}
-                          onClick={e => e.stopPropagation()}
-                          onChange={() => toggleId(setSelectedPaymentIds, payment.id)}
-                          className="mt-0.5 w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
-                        />
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <span className="font-mono font-bold text-xs text-indigo-600 dark:text-indigo-400">
-                              {payment.paymentNumber}
-                            </span>
-                            {payment.status === 'cancelled' ? (
-                              <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-rose-700 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 px-1.5 py-0.5 rounded">
-                                <Ban className="w-2.5 h-2.5" />
-                                <span>{isAr ? 'ملغي' : 'Cancelled'}</span>
-                              </span>
-                            ) : isDraft ? (
-                              <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40 px-1.5 py-0.5 rounded">
-                                <Clock className="w-2.5 h-2.5" />
-                                <span>{isAr ? 'مسودة' : 'Draft'}</span>
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 px-1.5 py-0.5 rounded">
-                                <CheckCircle2 className="w-2.5 h-2.5" />
-                                <span>{isAr ? 'مؤكد' : 'Confirmed'}</span>
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-[11px] text-slate-400 mt-0.5">{payment.date}</div>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-1">
-                        {payment.type === 'receive' ? (
-                          <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 px-2 py-0.5 rounded">
-                            <TrendingUp className="w-3 h-3" />
-                            <span>{isAr ? 'سند قبض' : 'Receipt'}</span>
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-rose-700 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 px-2 py-0.5 rounded">
-                            <TrendingDown className="w-3 h-3" />
-                            <span>{isAr ? 'سند صرف' : 'Payment'}</span>
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    <div>
-                      <div className="font-bold text-sm text-slate-900 dark:text-white">
-                        {payment.partyName}
-                      </div>
-                      <div className="flex items-center gap-2 text-[11px] text-slate-400 mt-0.5">
-                        <span>
-                          {payment.partyType === 'client' && (isAr ? 'عميل' : 'Client')}
-                          {payment.partyType === 'supplier' && (isAr ? 'مورد' : 'Supplier')}
-                          {payment.partyType === 'employee' && (isAr ? 'موظف' : 'Employee')}
-                          {payment.partyType === 'other' && (isAr ? 'طرف عام' : 'Other')}
-                        </span>
-                        {payment.category && (
-                          <span className="px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
-                            {getExpenseCategoryLabel(payment.category)}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="flex items-center justify-between text-xs text-slate-500 pt-2 border-t border-slate-100 dark:border-slate-800">
-                      <span>{isAr ? 'المبلغ:' : 'Amount:'}</span>
-                      <span className="font-mono font-bold text-base text-slate-900 dark:text-white">
-                        {formatCurrency(payment.amount)}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
-                      <span>{isAr ? 'طريقة السداد:' : 'Payment Mode:'}</span>
-                      <span className="font-medium text-slate-700 dark:text-slate-300">
-                        {getPaymentMethodLabel(payment.modeOfPayment)}
-                      </span>
-                    </div>
-
-                    {payment.remarks && (
-                      <p className="text-[11px] text-slate-400 truncate">{payment.remarks}</p>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            <div className="p-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl space-y-4">
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs text-start">
-                  <thead>
-                    <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
-                      <th className="py-2.5 px-3 w-10 text-center">
-                        <input
-                          type="checkbox"
-                          checked={filteredPayments.length > 0 && filteredPayments.every(p => selectedPaymentIds.has(p.id))}
-                          onChange={() =>
-                            toggleAllInList(
-                              setSelectedPaymentIds,
-                              filteredPayments.map(p => p.id),
-                              selectedPaymentIds
-                            )
-                          }
-                          className="w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
-                        />
-                      </th>
-                      <th className="py-2.5 px-3 text-start font-semibold">{isAr ? 'رقم السند' : 'Voucher #'}</th>
-                      <th className="py-2.5 px-3 text-start font-semibold">{isAr ? 'النوع' : 'Type'}</th>
-                      <th className="py-2.5 px-3 text-start font-semibold">{isAr ? 'التاريخ' : 'Date'}</th>
-                      <th className="py-2.5 px-3 text-start font-semibold">{isAr ? 'الطرف / البند' : 'Party / Category'}</th>
-                      <th className="py-2.5 px-3 text-start font-semibold">{isAr ? 'طريقة الدفع' : 'Payment Mode'}</th>
-                      <th className="py-2.5 px-3 text-end font-semibold">{isAr ? 'المبلغ' : 'Amount'}</th>
-                      <th className="py-2.5 px-3 text-center font-semibold">{isAr ? 'الحالة' : 'Status'}</th>
-                      <th className="py-2.5 px-3 text-start font-semibold">{isAr ? 'ملاحظات' : 'Remarks'}</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
-                    {filteredPayments.map(payment => {
-                      const isDraft = payment.status === 'draft';
-                      const isSelected = selectedPaymentIds.has(payment.id);
-                      return (
-                        <tr
-                          key={payment.id}
-                          onClick={() => openEditPaymentModal(payment)}
-                          className={`cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors ${
-                            isSelected ? 'bg-indigo-50/40 dark:bg-indigo-950/25' : ''
-                          }`}
-                        >
-                          <td className="py-3 px-3 text-center" onClick={e => e.stopPropagation()}>
-                            <input
-                              type="checkbox"
-                              checked={isSelected}
-                              onChange={() => toggleId(setSelectedPaymentIds, payment.id)}
-                              className="w-4 h-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
-                            />
-                          </td>
-                          <td className="py-3 px-3 font-mono font-medium text-slate-900 dark:text-white">
-                            {payment.paymentNumber}
-                          </td>
-                          <td className="py-3 px-3">
-                            {payment.type === 'receive' ? (
-                              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 px-2 py-0.5 rounded">
-                                <TrendingUp className="w-3 h-3" />
-                                <span>{isAr ? 'سند قبض' : 'Receipt'}</span>
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-700 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 px-2 py-0.5 rounded">
-                                <TrendingDown className="w-3 h-3" />
-                                <span>{isAr ? 'سند صرف' : 'Payment'}</span>
-                              </span>
-                            )}
-                          </td>
-                          <td className="py-3 px-3 text-slate-600 dark:text-slate-300 tabular-nums">
-                            {payment.date}
-                          </td>
-                          <td className="py-3 px-3 font-medium text-slate-900 dark:text-white">
-                            <div>{payment.partyName}</div>
-                            <div className="flex items-center gap-1.5 text-[10px] text-slate-400 mt-0.5">
-                              <span>
-                                {payment.partyType === 'client' && (isAr ? 'عميل' : 'Client')}
-                                {payment.partyType === 'supplier' && (isAr ? 'مورد' : 'Supplier')}
-                                {payment.partyType === 'employee' && (isAr ? 'موظف' : 'Employee')}
-                                {payment.partyType === 'other' && (isAr ? 'طرف عام' : 'Other')}
-                              </span>
-                              {payment.category && (
-                                <span className="px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
-                                  {getExpenseCategoryLabel(payment.category)}
-                                </span>
-                              )}
-                            </div>
-                          </td>
-                          <td className="py-3 px-3 text-slate-600 dark:text-slate-300">
-                            {getPaymentMethodLabel(payment.modeOfPayment)}
-                            {payment.referenceNumber && (
-                              <div className="text-[10px] text-slate-400 font-mono">{isAr ? 'مرجع:' : 'Ref:'} {payment.referenceNumber}</div>
-                            )}
-                          </td>
-                          <td className="py-3 px-3 text-end font-mono font-bold text-slate-900 dark:text-white tabular-nums">
-                            {formatCurrency(payment.amount)}
-                          </td>
-                          <td className="py-3 px-3 text-center">
-                            {payment.status === 'cancelled' ? (
-                              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-700 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 px-2 py-0.5 rounded">
-                                <Ban className="w-3 h-3" />
-                                <span>{isAr ? 'ملغي' : 'Cancelled'}</span>
-                              </span>
-                            ) : isDraft ? (
-                              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40 px-2 py-0.5 rounded">
-                                <Clock className="w-3 h-3" />
-                                <span>{isAr ? 'مسودة' : 'Draft'}</span>
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 px-2 py-0.5 rounded">
-                                <CheckCircle2 className="w-3 h-3" />
-                                <span>{isAr ? 'مؤكد' : 'Confirmed'}</span>
-                              </span>
-                            )}
-                          </td>
-                          <td className="py-3 px-3 text-slate-500 dark:text-slate-400 text-[11px] max-w-[180px] truncate">
-                            {payment.remarks || '—'}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
-        </div>
+      {/* SECTION 9: FINANCIAL REPORTS + GENERAL LEDGER (التقارير المالية) */}
+      {activePillar === 'reports' && canViewAccountingReports && (
+        <AccountingReportsTab initialTab={activeSubTab === 'general_ledger' ? 'gl' : 'gl'} />
       )}
 
-      {/* SUB-TAB 2.5: GENERAL LEDGER */}
-      {activeSubTab === 'general_ledger' && <GeneralLedgerTab />}
+      {/* SECTION 10: COST CENTERS (مراكز التكلفة - قسم منفصل) */}
+      {activePillar === 'cost_centers' && <CostCentersTab />}
 
-      {/* SUB-TAB 3.5: PAYMENT METHODS */}
-      {activeSubTab === 'payment_methods' && <PaymentMethodsManager />}
+      {/* SECTION 11: COMPANIES (الشركات - قسم منفصل) */}
+      {activePillar === 'companies' && <CompaniesTab />}
 
-      {/* SUB-TAB 3.6: FIXED ASSETS */}
-      {activeSubTab === 'assets' && <FixedAssetsTab />}
-
-      {/* SUB-TAB 4: COST CENTERS */}
-      {activeSubTab === 'cost_centers' && <CostCentersTab />}
-
-      {/* SUB-TAB 4.5: COMPANIES & BRANCHES */}
-      {activeSubTab === 'companies' && <CompaniesTab />}
-
-      {/* SUB-TAB 5: ACCOUNTING REPORTS */}
-      {activeSubTab === 'reports' && canViewAccountingReports && <AccountingReportsTab />}
-
-      {/* SUB-TAB 6: ACCOUNTING SETTINGS */}
-      {activeSubTab === 'settings' && canAccessAccountingSettings && (
+      {/* SECTION 12: SETTINGS (الإعدادات - قسم منفصل) */}
+      {activePillar === 'settings' && canAccessAccountingSettings && (
         <ModuleSettingsPanel moduleKey="accounting" />
       )}
 
@@ -2701,7 +2568,7 @@ export const AccountingModule: React.FC = () => {
           : null;
         const isPaymentLocked = Boolean(livePayment && livePayment.status !== 'draft');
         const currentPaymentIdx = livePayment
-          ? filteredPayments.findIndex(p => p.id === livePayment.id)
+          ? paymentEntries.findIndex(p => p.id === livePayment.id)
           : -1;
 
         const closePaymentModal = () => {
@@ -2721,7 +2588,8 @@ export const AccountingModule: React.FC = () => {
 
         const handleAmendCancelledPayment = () => {
           if (!livePayment || livePayment.status !== 'cancelled') return;
-          const prefix = livePayment.type === 'receive' ? 'REC' : 'PAY';
+          const prefix =
+            livePayment.type === 'receive' ? 'REC' : livePayment.type === 'transfer' ? 'TRF' : 'PAY';
           const amended = addPaymentEntry({
             companyId: livePayment.companyId || activeCompany.id,
             paymentNumber: `${prefix}-${Date.now().toString().slice(-4)}`,
@@ -2738,6 +2606,10 @@ export const AccountingModule: React.FC = () => {
             date: new Date().toISOString().split('T')[0],
             modeOfPayment: livePayment.modeOfPayment,
             bankOrCashAccountId: livePayment.bankOrCashAccountId,
+            targetBankOrCashAccountId: livePayment.targetBankOrCashAccountId,
+            linkedInvoiceId: livePayment.linkedInvoiceId,
+            linkedInvoiceNumber: livePayment.linkedInvoiceNumber,
+            linkedDocType: livePayment.linkedDocType,
             referenceNumber: livePayment.referenceNumber,
             remarks: livePayment.remarks,
             status: 'draft',
@@ -2889,13 +2761,13 @@ export const AccountingModule: React.FC = () => {
                     ) : undefined
                   }
                   prevNext={
-                    livePayment && filteredPayments.length > 1 && currentPaymentIdx >= 0
+                    livePayment && paymentEntries.length > 1 && currentPaymentIdx >= 0
                       ? {
                           hasPrev: currentPaymentIdx > 0,
-                          hasNext: currentPaymentIdx < filteredPayments.length - 1,
-                          onPrev: () => openEditPaymentModal(filteredPayments[currentPaymentIdx - 1]),
-                          onNext: () => openEditPaymentModal(filteredPayments[currentPaymentIdx + 1]),
-                          counterText: `${currentPaymentIdx + 1} / ${filteredPayments.length}`
+                          hasNext: currentPaymentIdx < paymentEntries.length - 1,
+                          onPrev: () => openEditPaymentModal(paymentEntries[currentPaymentIdx - 1]),
+                          onNext: () => openEditPaymentModal(paymentEntries[currentPaymentIdx + 1]),
+                          counterText: `${currentPaymentIdx + 1} / ${paymentEntries.length}`
                         }
                       : undefined
                   }
@@ -2949,6 +2821,7 @@ export const AccountingModule: React.FC = () => {
                       setPaymentBranchId(nextDef?.id || '');
                       setPaymentCostCenterId(nextDef?.costCenterId || '');
                       setPaymentBankOrCashId('');
+                      setPaymentTargetBankOrCashId('');
                       setPaymentMode('');
                     }}
                     aria-label={isAr ? 'تغيير الشركة' : 'Change Company'}
@@ -3009,7 +2882,17 @@ export const AccountingModule: React.FC = () => {
                 isAr={isAr}
               />
 
-              <form onSubmit={handleSavePayment} className="flex-1 overflow-y-auto p-6 space-y-4">
+              <form
+                onSubmit={e => {
+                  if (canPostAccounting) {
+                    e.preventDefault();
+                    handleSubmitAndConfirmPayment(true);
+                  } else {
+                    handleSavePayment(e);
+                  }
+                }}
+                className="flex-1 overflow-y-auto p-6 space-y-4"
+              >
                 {livePayment && (
                   <ErpDocLockBanner
                     status={livePayment.status}
@@ -3033,12 +2916,22 @@ export const AccountingModule: React.FC = () => {
                   <select
                     required
                     value={paymentType}
-                    onChange={e => setPaymentType(e.target.value as 'receive' | 'pay' | '')}
+                    onChange={e => {
+                      const next = e.target.value as 'receive' | 'pay' | 'transfer' | '';
+                      setPaymentType(next);
+                      if (next === 'transfer') {
+                        setPaymentPartyType('other');
+                        setPaymentPartyId('');
+                        setPaymentPartyName('');
+                        setPaymentCategory('');
+                      }
+                    }}
                     className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white font-semibold"
                   >
                     <option value="">{isAr ? '— اختر نوع السند —' : '— Select Voucher Type —'}</option>
-                    <option value="receive">{isAr ? 'سند قبض' : 'Receipt'}</option>
-                    <option value="pay">{isAr ? 'سند صرف' : 'Payment'}</option>
+                    <option value="receive">{isAr ? 'سند قبض (استلام نقدية)' : 'Receipt Voucher'}</option>
+                    <option value="pay">{isAr ? 'سند صرف (دفع لمورد / مصروف)' : 'Payment Voucher'}</option>
+                    <option value="transfer">{isAr ? 'نقل داخلي بين الحسابات' : 'Internal Account Transfer'}</option>
                   </select>
                 </div>
                 <div>
@@ -3055,90 +2948,143 @@ export const AccountingModule: React.FC = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    {isAr ? 'نوع الطرف' : 'Party Type'} <span className="text-rose-500">*</span>
-                  </label>
-                  <select
-                    required
-                    value={paymentPartyType}
-                    onChange={e => {
-                      setPaymentPartyType(e.target.value as 'client' | 'supplier' | 'employee' | 'other' | '');
-                      setPaymentPartyId('');
-                      setPaymentPartyName('');
-                    }}
-                    className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
-                  >
-                    <option value="">{isAr ? '— اختر نوع الطرف —' : '— Select Party Type —'}</option>
-                    <option value="client">{isAr ? 'عميل' : 'Client'}</option>
-                    <option value="supplier">{isAr ? 'مورد' : 'Supplier'}</option>
-                    <option value="employee">{isAr ? 'موظف' : 'Employee'}</option>
-                    <option value="other">{isAr ? 'طرف عام / آخر' : 'Other'}</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    {isAr ? 'اسم الطرف' : 'Party Name'} <span className="text-rose-500">*</span>
-                  </label>
-                  {paymentPartyType === '' ? (
+              {paymentType !== 'transfer' && (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      {isAr ? 'نوع الطرف' : 'Party Type'} <span className="text-rose-500">*</span>
+                    </label>
                     <select
-                      disabled
-                      value=""
-                      className="w-full px-3 py-2 text-xs bg-slate-100 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-400"
-                    >
-                      <option value="">{isAr ? '— اختر نوع الطرف أولاً —' : '— Select Party Type First —'}</option>
-                    </select>
-                  ) : paymentPartyType === 'client' ? (
-                    <PartySearchSelect
-                      type="client"
-                      disabled={isPaymentLocked}
-                      selectedId={paymentPartyId}
-                      selectedName={paymentPartyName}
-                      onSelect={party => {
-                        setPaymentPartyId(party.id);
-                        setPaymentPartyName(party.name);
-                      }}
-                      placeholder={isAr ? 'اختر العميل أو أضف جديد...' : 'Select or add client...'}
-                    />
-                  ) : paymentPartyType === 'supplier' ? (
-                    <PartySearchSelect
-                      type="supplier"
-                      disabled={isPaymentLocked}
-                      selectedId={paymentPartyId}
-                      selectedName={paymentPartyName}
-                      onSelect={party => {
-                        setPaymentPartyId(party.id);
-                        setPaymentPartyName(party.name);
-                      }}
-                      placeholder={isAr ? 'اختر المورد أو أضف جديد...' : 'Select or add supplier...'}
-                    />
-                  ) : paymentPartyType === 'employee' ? (
-                    <SelectOrAdd
-                      entityType="employee"
                       required
-                      disabled={isPaymentLocked}
-                      value={paymentPartyId}
-                      onChange={setPaymentPartyId}
-                      placeholder={isAr ? 'اختر الموظف أو أضف جديد...' : 'Select or add employee...'}
-                      options={employees.map(em => ({
-                        value: em.id,
-                        label: `${em.name} - ${em.position}`
-                      }))}
-                    />
-                  ) : (
-                    <input
-                      type="text"
-                      required
-                      value={paymentPartyName}
-                      onChange={e => setPaymentPartyName(e.target.value)}
-                      placeholder={isAr ? 'الاسم أو الجهة' : 'Name'}
+                      value={paymentPartyType}
+                      onChange={e => {
+                        setPaymentPartyType(e.target.value as 'client' | 'supplier' | 'employee' | 'other' | '');
+                        setPaymentPartyId('');
+                        setPaymentPartyName('');
+                      }}
                       className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
-                    />
-                  )}
+                    >
+                      <option value="">{isAr ? '— اختر نوع الطرف —' : '— Select Party Type —'}</option>
+                      <option value="client">{isAr ? 'عميل' : 'Client'}</option>
+                      <option value="supplier">{isAr ? 'مورد' : 'Supplier'}</option>
+                      <option value="employee">{isAr ? 'موظف' : 'Employee'}</option>
+                      <option value="other">{isAr ? 'طرف عام / آخر' : 'Other'}</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      {isAr ? 'اسم الطرف' : 'Party Name'} <span className="text-rose-500">*</span>
+                    </label>
+                    {paymentPartyType === '' ? (
+                      <select
+                        disabled
+                        value=""
+                        className="w-full px-3 py-2 text-xs bg-slate-100 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-400"
+                      >
+                        <option value="">{isAr ? '— اختر نوع الطرف أولاً —' : '— Select Party Type First —'}</option>
+                      </select>
+                    ) : paymentPartyType === 'client' ? (
+                      <PartySearchSelect
+                        type="client"
+                        disabled={isPaymentLocked}
+                        selectedId={paymentPartyId}
+                        selectedName={paymentPartyName}
+                        onSelect={party => {
+                          setPaymentPartyId(party.id);
+                          setPaymentPartyName(party.name);
+                        }}
+                        placeholder={isAr ? 'اختر العميل أو أضف جديد...' : 'Select or add client...'}
+                      />
+                    ) : paymentPartyType === 'supplier' ? (
+                      <PartySearchSelect
+                        type="supplier"
+                        disabled={isPaymentLocked}
+                        selectedId={paymentPartyId}
+                        selectedName={paymentPartyName}
+                        onSelect={party => {
+                          setPaymentPartyId(party.id);
+                          setPaymentPartyName(party.name);
+                        }}
+                        placeholder={isAr ? 'اختر المورد أو أضف جديد...' : 'Select or add supplier...'}
+                      />
+                    ) : paymentPartyType === 'employee' ? (
+                      <SelectOrAdd
+                        entityType="employee"
+                        required
+                        disabled={isPaymentLocked}
+                        value={paymentPartyId}
+                        onChange={setPaymentPartyId}
+                        placeholder={isAr ? 'اختر الموظف أو أضف جديد...' : 'Select or add employee...'}
+                        options={employees.map(em => ({
+                          value: em.id,
+                          label: `${em.name} - ${em.position}`
+                        }))}
+                      />
+                    ) : (
+                      <input
+                        type="text"
+                        required
+                        value={paymentPartyName}
+                        onChange={e => setPaymentPartyName(e.target.value)}
+                        placeholder={isAr ? 'الاسم أو الجهة' : 'Name'}
+                        className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                      />
+                    )}
+                  </div>
                 </div>
-              </div>
+              )}
+
+              {paymentType === 'transfer' && (
+                <div className="p-3.5 rounded-xl bg-sky-50/70 dark:bg-sky-950/20 border border-sky-200 dark:border-sky-800/60 space-y-3">
+                  <div className="flex items-center gap-2 text-xs font-bold text-sky-800 dark:text-sky-300">
+                    <ArrowLeftRight className="w-4 h-4 shrink-0" />
+                    <span>{isAr ? 'تفاصيل التحويل الداخلي بين حسابات الخزينة والبنوك' : 'Internal Account Transfer Details'}</span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                        {isAr ? 'من حساب (المصدر)' : 'From Account (Source)'} <span className="text-rose-500">*</span>
+                      </label>
+                      <SelectOrAdd
+                        entityType="account"
+                        defaultAccountRootType="Asset"
+                        required
+                        disabled={isPaymentLocked}
+                        value={paymentBankOrCashId}
+                        onChange={setPaymentBankOrCashId}
+                        placeholder={isAr ? 'اختر الخزينة أو البنك المحوّل منه...' : 'Select source account...'}
+                        options={chartOfAccounts
+                          .filter(a => !a.isGroup && a.rootType === 'Asset')
+                          .map(a => ({
+                            value: a.id,
+                            label: `${a.code} - ${isAr ? a.nameAr : a.nameEn}`
+                          }))}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                        {isAr ? 'إلى حساب (الوجهة)' : 'To Account (Destination)'} <span className="text-rose-500">*</span>
+                      </label>
+                      <SelectOrAdd
+                        entityType="account"
+                        defaultAccountRootType="Asset"
+                        required
+                        disabled={isPaymentLocked}
+                        value={paymentTargetBankOrCashId}
+                        onChange={setPaymentTargetBankOrCashId}
+                        placeholder={isAr ? 'اختر الخزينة أو البنك المحوّل إليه...' : 'Select destination account...'}
+                        options={chartOfAccounts
+                          .filter(a => !a.isGroup && a.rootType === 'Asset' && a.id !== paymentBankOrCashId)
+                          .map(a => ({
+                            value: a.id,
+                            label: `${a.code} - ${isAr ? a.nameAr : a.nameEn}`
+                          }))}
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
@@ -3167,11 +3113,11 @@ export const AccountingModule: React.FC = () => {
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    {isAr ? 'طريقة السداد' : 'Payment Mode'} <span className="text-rose-500">*</span>
+                    {isAr ? 'طريقة السداد' : 'Payment Mode'} {paymentType !== 'transfer' && <span className="text-rose-500">*</span>}
                   </label>
                   <SelectOrAdd
                     entityType="payment_method"
-                    required
+                    required={paymentType !== 'transfer'}
                     disabled={isPaymentLocked}
                     value={resolvePaymentMethodId(paymentMode)}
                     onChange={val => {
@@ -3192,27 +3138,29 @@ export const AccountingModule: React.FC = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    {isAr ? 'حساب الخزينة / البنك' : 'Cash / Bank Account'} <span className="text-rose-500">*</span>
-                  </label>
-                  <SelectOrAdd
-                    entityType="account"
-                    defaultAccountRootType="Asset"
-                    required
-                    disabled={isPaymentLocked}
-                    value={paymentBankOrCashId}
-                    onChange={setPaymentBankOrCashId}
-                    placeholder={isAr ? 'اختر الخزينة / البنك أو أضف جديد...' : 'Select or add cash / bank...'}
-                    options={chartOfAccounts
-                      .filter(a => !a.isGroup && a.rootType === 'Asset')
-                      .map(a => ({
-                        value: a.id,
-                        label: `${a.code} - ${isAr ? a.nameAr : a.nameEn}`
-                      }))}
-                  />
-                </div>
+              <div className={`grid grid-cols-1 ${paymentType === 'transfer' ? '' : 'sm:grid-cols-2'} gap-3`}>
+                {paymentType !== 'transfer' && (
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      {isAr ? 'حساب الخزينة / البنك' : 'Cash / Bank Account'} <span className="text-rose-500">*</span>
+                    </label>
+                    <SelectOrAdd
+                      entityType="account"
+                      defaultAccountRootType="Asset"
+                      required
+                      disabled={isPaymentLocked}
+                      value={paymentBankOrCashId}
+                      onChange={setPaymentBankOrCashId}
+                      placeholder={isAr ? 'اختر الخزينة / البنك أو أضف جديد...' : 'Select or add cash / bank...'}
+                      options={chartOfAccounts
+                        .filter(a => !a.isGroup && a.rootType === 'Asset')
+                        .map(a => ({
+                          value: a.id,
+                          label: `${a.code} - ${isAr ? a.nameAr : a.nameEn}`
+                        }))}
+                    />
+                  </div>
+                )}
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
@@ -3334,7 +3282,7 @@ export const AccountingModule: React.FC = () => {
                 </div>
               )}
 
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
                 <button
                   type="button"
                   onClick={closePaymentModal}
@@ -3343,12 +3291,24 @@ export const AccountingModule: React.FC = () => {
                   {isAr ? 'إغلاق' : 'Close'}
                 </button>
                 {!isPaymentLocked && (
-                  <button
-                    type="submit"
-                    className="px-4 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg transition-colors shadow-xs"
-                  >
-                    {isAr ? 'حفظ' : 'Save'}
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => handleSavePayment()}
+                      className="px-3.5 py-2 text-xs font-semibold text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/40 hover:bg-indigo-100 dark:hover:bg-indigo-950/70 rounded-lg transition-colors"
+                    >
+                      {isAr ? 'حفظ كمسودة' : 'Save Draft'}
+                    </button>
+                    {canPostAccounting && (
+                      <button
+                        type="submit"
+                        className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors shadow-xs"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>{isAr ? 'حفظ واعتماد السند' : 'Save & Confirm'}</span>
+                      </button>
+                    )}
+                  </>
                 )}
               </div>
               </form>
@@ -3371,11 +3331,15 @@ export const AccountingModule: React.FC = () => {
           titleAr={
             printingPayment.type === 'receive'
               ? `معاينة سند قبض: ${printingPayment.paymentNumber}`
+              : printingPayment.type === 'transfer'
+              ? `معاينة سند نقل داخلي: ${printingPayment.paymentNumber}`
               : `معاينة سند صرف: ${printingPayment.paymentNumber}`
           }
           titleEn={
             printingPayment.type === 'receive'
               ? `Receipt Voucher: ${printingPayment.paymentNumber}`
+              : printingPayment.type === 'transfer'
+              ? `Internal Transfer: ${printingPayment.paymentNumber}`
               : `Payment Voucher: ${printingPayment.paymentNumber}`
           }
           elementId="printable-document"

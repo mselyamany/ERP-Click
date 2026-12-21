@@ -3,7 +3,7 @@ import { useErp } from '../../context/ErpContext';
 import { BuildReportLocation, CustomReportDefinition } from '../../types/erp';
 import { executeCustomReport, REPORT_SOURCES_META } from '../../utils/buildMetadata';
 import { exportToExcel, triggerPdfExport } from '../../utils/exportUtils';
-import { FileSpreadsheet, Printer, Search, Wrench } from 'lucide-react';
+import { FileSpreadsheet, Printer, Search } from 'lucide-react';
 
 interface CustomReportsSectionProps {
   location: BuildReportLocation;
@@ -25,10 +25,7 @@ const SingleCustomReportCard: React.FC<{ report: CustomReportDefinition }> = ({ 
     doctypeCustomizations,
     formatCurrency,
     language,
-    settings,
-    setActiveTab,
-    setBuildSubTab,
-    hasPermission
+    settings
   } = useErp();
 
   const isAr = language === 'ar';
@@ -170,19 +167,6 @@ const SingleCustomReportCard: React.FC<{ report: CustomReportDefinition }> = ({ 
             <Printer className="w-3.5 h-3.5 text-indigo-600" />
             <span>PDF</span>
           </button>
-          {hasPermission('build', 'view') && (
-            <button
-              type="button"
-              onClick={() => {
-                setBuildSubTab('reports');
-                setActiveTab('build');
-              }}
-              title={isAr ? 'تعديل في البناء والتخصيص' : 'Edit in Build'}
-              className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors shrink-0"
-            >
-              <Wrench className="w-3.5 h-3.5" />
-            </button>
-          )}
         </div>
       </div>
 

@@ -17,9 +17,9 @@ import {
   Wrench,
   Store,
   Stethoscope,
-  Hammer,
   Bot,
-  QrCode
+  QrCode,
+  Hammer
 } from 'lucide-react';
 import { WhatsAppIcon } from './Common/WhatsAppIcon';
 
@@ -51,10 +51,10 @@ export const AppsLauncher: React.FC = () => {
       },
       {
         id: 'accounting',
-        labelAr: 'المحاسبة العامة',
+        labelAr: 'المحاسبة والمالية',
         labelEn: 'Accounting',
-        subtitleAr: 'الدليل والقيود والشركات والفروع',
-        subtitleEn: 'COA, Journals, Companies & Branches',
+        subtitleAr: 'حسابات مدينة ودائنة، الخزنة، العهد، السندات، القيود والأصول والتقارير',
+        subtitleEn: 'Receivables, Payables, Treasury, Custody, Vouchers, Journals & Assets',
         icon: BookOpen,
         tileClass: 'bg-emerald-600 text-white shadow-emerald-500/20'
       },
@@ -199,8 +199,8 @@ export const AppsLauncher: React.FC = () => {
         id: 'build',
         labelAr: 'البناء والتخصيص',
         labelEn: 'Build Studio',
-        subtitleAr: 'نماذج الطباعة، الحقول، القواعد، التقارير والترجمة',
-        subtitleEn: 'Print Formats, Custom Fields, Scripts & Reports',
+        subtitleAr: 'التطبيقات، قوالب الطباعة، الحقول، التقارير والمظهر',
+        subtitleEn: 'Apps, Print Formats, DocTypes, Reports & Theme',
         icon: Hammer,
         tileClass: 'bg-indigo-700 text-white shadow-indigo-500/20'
       },

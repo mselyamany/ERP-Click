@@ -13,6 +13,7 @@ import {
   DocumentType,
   InvoiceItem,
   PurchaseInvoice,
+  PurchaseDocumentType,
   InventoryItem,
   ItemGroup,
   ItemUnit,
@@ -30,6 +31,9 @@ import {
   PaymentMethod,
   PaymentEntry,
   Expense,
+  CustodyRecord,
+  CustodyTransaction,
+  CustodyStatus,
   Project,
   Employee,
   ActivityLog,
@@ -274,6 +278,7 @@ import {
 import { captureDocumentSummaryPdfBase64 } from '../utils/waPilotPdf';
 import type { PrintableDocData } from '../components/Common/PrintableDocumentView';
 import { aggregatePunchesToAttendance, generateNextBiometricPin } from '../modules/hr/hrLogic';
+import { resolveEffectiveInvoiceStatus } from '../modules/selling/sellingLogic';
 import {
   ZATCA_GENESIS_PIH,
   apiGenerateZatcaCsr,
@@ -317,6 +322,7 @@ import type {
   AiSubTab,
   ZatcaSubTab,
   PendingOtpChallenge,
+  EntityDeleteResult,
   NavTab,
   ErpContextType,
 } from './erpContextTypes';
@@ -340,6 +346,7 @@ export type {
   AiSubTab,
   ZatcaSubTab,
   PendingOtpChallenge,
+  EntityDeleteResult,
   NavTab,
   ErpContextType,
 };
@@ -786,6 +793,9 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [allExpenses, setAllExpenses] = useState<Expense[]>(() =>
     loadListWithMigration(STORAGE_KEYS.EXPENSES, sampleExpenses, needsMultiCompanyMigration)
   );
+  const [allCustodies, setAllCustodies] = useState<CustodyRecord[]>(() =>
+    loadListWithMigration(STORAGE_KEYS.CUSTODIES, [], false)
+  );
   const [allFixedAssets, setAllFixedAssets] = useState<FixedAsset[]>(() =>
     loadListWithMigration(STORAGE_KEYS.FIXED_ASSETS, sampleFixedAssets, true)
   );
@@ -1194,6 +1204,13 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [invoiceModalDocType, setInvoiceModalDocType] = useState<DocumentType>('invoice');
   const [editingInvoice, setEditingInvoice] = useState<Invoice | null>(null);
   const [invoiceReturnTarget, setInvoiceReturnTarget] = useState<Invoice | null>(null);
+  const [purchaseInvoiceModalOpen, setPurchaseInvoiceModalOpen] = useState(false);
+  const [purchaseInvoiceModalDocType, setPurchaseInvoiceModalDocType] = useState<PurchaseDocumentType>('purchase_invoice');
+  const [purchaseInvoicePreselectedSupplierId, setPurchaseInvoicePreselectedSupplierId] = useState('');
+  const [purchaseInvoiceStartAsReturn, setPurchaseInvoiceStartAsReturn] = useState(false);
+  const [purchaseInvoiceReturnTarget, setPurchaseInvoiceReturnTarget] = useState<PurchaseInvoice | null>(null);
+  const [editingPurchaseInvoice, setEditingPurchaseInvoice] = useState<PurchaseInvoice | null>(null);
+  const [focusedBuyingBillId, setFocusedBuyingBillId] = useState<string | null>(null);
 
   const openInvoiceModal = (type: DocumentType, editing: Invoice | null = null) => {
     setInvoiceReturnTarget(null);
@@ -1207,6 +1224,48 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setEditingInvoice(null);
     setInvoiceReturnTarget(originalInvoice);
     setInvoiceModalOpen(true);
+  };
+
+  const openPurchaseInvoiceModal = (
+    bill: PurchaseInvoice | null,
+    options?: {
+      docType?: PurchaseDocumentType;
+      preselectedSupplierId?: string;
+      startAsReturn?: boolean;
+      returnAgainst?: PurchaseInvoice;
+    }
+  ) => {
+    if (!bill && !options) {
+      setPurchaseInvoiceModalOpen(false);
+      setEditingPurchaseInvoice(null);
+      return;
+    }
+    if (bill) {
+      setEditingPurchaseInvoice(bill);
+      setPurchaseInvoiceModalDocType(bill.docType || 'purchase_invoice');
+      setPurchaseInvoicePreselectedSupplierId('');
+      setPurchaseInvoiceStartAsReturn(Boolean(bill.isReturn || bill.grandTotal < 0));
+      setPurchaseInvoiceReturnTarget(null);
+      setPurchaseInvoiceModalOpen(true);
+      return;
+    }
+    const targetDocType = options?.docType || 'purchase_invoice';
+    setEditingPurchaseInvoice(null);
+    setPurchaseInvoiceModalDocType(targetDocType);
+    setPurchaseInvoicePreselectedSupplierId(options?.preselectedSupplierId || '');
+    setPurchaseInvoiceStartAsReturn(
+      Boolean(options?.returnAgainst) || (targetDocType === 'purchase_invoice' && Boolean(options?.startAsReturn))
+    );
+    setPurchaseInvoiceReturnTarget(options?.returnAgainst || null);
+    setPurchaseInvoiceModalOpen(true);
+  };
+
+  const closePurchaseInvoiceModal = () => {
+    setPurchaseInvoiceModalOpen(false);
+    setEditingPurchaseInvoice(null);
+    setPurchaseInvoicePreselectedSupplierId('');
+    setPurchaseInvoiceStartAsReturn(false);
+    setPurchaseInvoiceReturnTarget(null);
   };
 
   useEffect(() => {
@@ -1300,6 +1359,10 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     safeSetItem(STORAGE_KEYS.EXPENSES, JSON.stringify(allExpenses));
   }, [allExpenses]);
+
+  useEffect(() => {
+    safeSetItem(STORAGE_KEYS.CUSTODIES, JSON.stringify(allCustodies));
+  }, [allCustodies]);
 
   useEffect(() => {
     safeSetItem(STORAGE_KEYS.FIXED_ASSETS, JSON.stringify(allFixedAssets));
@@ -1626,7 +1689,16 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const costCenters = useMemo(() => allCostCenters.filter(inActiveCompany), [allCostCenters, activeCompany.id]);
   const clients = useMemo(() => allClients.filter(inActiveCompany), [allClients, activeCompany.id]);
   const clientGroups = useMemo(() => allClientGroups.filter(inActiveCompany), [allClientGroups, activeCompany.id]);
-  const invoices = useMemo(() => allInvoices.filter(inActiveCompany), [allInvoices, activeCompany.id]);
+  const invoices = useMemo(
+    () =>
+      allInvoices
+        .filter(inActiveCompany)
+        .map(inv => {
+          const effectiveStatus = resolveEffectiveInvoiceStatus(inv);
+          return effectiveStatus === inv.status ? inv : { ...inv, status: effectiveStatus };
+        }),
+    [allInvoices, activeCompany.id]
+  );
   const suppliers = useMemo(() => allSuppliers.filter(inActiveCompany), [allSuppliers, activeCompany.id]);
   const supplierGroups = useMemo(() => allSupplierGroups.filter(inActiveCompany), [allSupplierGroups, activeCompany.id]);
   const purchaseInvoices = useMemo(
@@ -1688,6 +1760,7 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [allPaymentEntries, activeCompany.id]
   );
   const expenses = useMemo(() => allExpenses.filter(inActiveCompany), [allExpenses, activeCompany.id]);
+  const custodies = useMemo(() => allCustodies.filter(inActiveCompany), [allCustodies, activeCompany.id]);
   const fixedAssets = useMemo(() => allFixedAssets.filter(inActiveCompany), [allFixedAssets, activeCompany.id]);
   const assetCategories = useMemo(
     () => allAssetCategories.filter(inActiveCompany),
@@ -1933,6 +2006,18 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           pay.modeOfPayment === 'cash' ? '1110' : '1120',
           'Asset'
         );
+
+        if (pay.type === 'transfer') {
+          const targetCashOrBank = resolveLeaf(
+            pay.targetBankOrCashAccountId,
+            cashOrBank?.code === '1110' ? '1120' : '1110',
+            'Asset'
+          );
+          post(cashOrBank?.id, 0, amt);
+          post(targetCashOrBank?.id, amt, 0);
+          return;
+        }
+
         const counterAcc =
           pay.partyType === 'client'
             ? resolveLeaf(activeCompany.settings.defaultReceivableAccountId, '1130', 'Asset')
@@ -1943,6 +2028,45 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const isReceive = pay.type === 'receive';
         post(cashOrBank?.id, isReceive ? amt : 0, isReceive ? 0 : amt);
         post(counterAcc?.id, isReceive ? 0 : amt, isReceive ? amt : 0);
+      });
+
+    // 2B. Confirmed Petty Cash / Custody Transactions (العهد النقدية فقط)
+    allCustodies
+      .filter(inActiveCompany)
+      .filter(custody => (custody.custodyKind || 'cash') !== 'asset')
+      .forEach(custody => {
+        const custodyAcc =
+          resolveLeaf(custody.custodyAccountId, '1160', 'Asset') ||
+          resolveLeaf(undefined, '1110', 'Asset');
+        (custody.transactions || [])
+          .filter(tx => tx.status === 'confirmed')
+          .forEach(tx => {
+            const amt = round2(tx.amount);
+            if (amt <= 0) return;
+            if (tx.type === 'issue' || tx.type === 'topup') {
+              const srcCash = resolveLeaf(
+                tx.bankOrCashAccountId || custody.sourceCashAccountId,
+                '1110',
+                'Asset'
+              );
+              post(custodyAcc?.id, amt, 0);
+              post(srcCash?.id, 0, amt);
+            } else if (tx.type === 'settlement') {
+              const expAcc =
+                resolveLeaf(tx.expenseAccountId || tx.expenseCategory, '5300', 'Expense') ||
+                resolveLeaf(undefined, '5200', 'Expense');
+              post(expAcc?.id, amt, 0);
+              post(custodyAcc?.id, 0, amt);
+            } else if (tx.type === 'return') {
+              const retCash = resolveLeaf(
+                tx.bankOrCashAccountId || custody.sourceCashAccountId,
+                '1110',
+                'Asset'
+              );
+              post(retCash?.id, amt, 0);
+              post(custodyAcc?.id, 0, amt);
+            }
+          });
       });
 
     // 3. Active Sales Invoices & Sales Returns (Item Default Income Account aware)
@@ -2201,6 +2325,7 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     allInventory,
     allJournalEntries,
     allPaymentEntries,
+    allCustodies,
     allInvoices,
     allPurchaseInvoices,
     allPosInvoices,
@@ -3011,6 +3136,7 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const workOrdersCount = allWorkOrders.filter(match).length;
     const jobCardsCount = allJobCards.filter(match).length;
     const fixedAssetsCount = allFixedAssets.filter(match).length;
+    const custodiesCount = allCustodies.filter(match).length;
 
     const nonZeroBalancesCount =
       allClients.filter(c => match(c) && ((c.totalBilled || 0) !== 0 || (c.totalPaid || 0) !== 0 || (c.balanceDue || 0) !== 0)).length +
@@ -3025,6 +3151,7 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       journalEntriesCount +
       paymentEntriesCount +
       expensesCount +
+      custodiesCount +
       posInvoicesCount +
       posSessionsCount +
       stockEntriesCount +
@@ -3057,6 +3184,7 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       workOrders: workOrdersCount,
       jobCards: jobCardsCount,
       fixedAssets: fixedAssetsCount,
+      custodies: custodiesCount,
       nonZeroBalances: nonZeroBalancesCount,
       total
     };
@@ -3072,6 +3200,7 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setAllJournalEntries(prev => prev.filter(keepOther));
     setAllPaymentEntries(prev => prev.filter(keepOther));
     setAllExpenses(prev => prev.filter(keepOther));
+    setAllCustodies(prev => prev.filter(keepOther));
     setAllPosInvoices(prev => prev.filter(keepOther));
     setAllPosSessions(prev => prev.filter(keepOther));
     setAllStockEntries(prev => prev.filter(keepOther));
@@ -3358,24 +3487,43 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // ----------------------------------------------------
   // SELLING ACTIONS
   // ----------------------------------------------------
-  const refreshClientBalances = (nextInvoices: Invoice[], currentClients: Client[]) => {
-    return currentClients.map(c => {
-      if (!inActiveCompany(c)) return c;
-      const clientInvoices = nextInvoices.filter(
-        inv =>
-          inActiveCompany(inv) &&
-          inv.clientId === c.id &&
+  const refreshClientBalances = (
+    nextInvoices: Invoice[],
+    currentClients: Client[],
+    prevInvoices: Invoice[] = allInvoices
+  ) => {
+    const sumForClient = (list: Invoice[], clientId: string, companyId: string) => {
+      let billed = 0;
+      let paid = 0;
+      list.forEach(inv => {
+        if (
+          (inv.companyId || 'comp-1') === (companyId || 'comp-1') &&
+          inv.clientId === clientId &&
           inv.type === 'invoice' &&
           inv.status !== 'draft' &&
           inv.status !== 'cancelled'
-      );
-      const billed = clientInvoices.reduce((sum, i) => sum + i.grandTotal, 0);
-      const paid = clientInvoices.reduce((sum, i) => sum + i.amountPaid, 0);
+        ) {
+          billed += Number(inv.grandTotal) || 0;
+          paid += Number(inv.amountPaid) || 0;
+        }
+      });
+      return { billed, paid };
+    };
+    const r2 = (n: number) => Math.round(n * 100) / 100;
+    return currentClients.map(c => {
+      const compId = c.companyId || activeCompany.id;
+      const prev = sumForClient(prevInvoices, c.id, compId);
+      const next = sumForClient(nextInvoices, c.id, compId);
+      const deltaBilled = next.billed - prev.billed;
+      const deltaPaid = next.paid - prev.paid;
+      if (Math.abs(deltaBilled) < 0.005 && Math.abs(deltaPaid) < 0.005) return c;
+      const totalBilled = Math.max(0, r2((Number(c.totalBilled) || 0) + deltaBilled));
+      const totalPaid = r2((Number(c.totalPaid) || 0) + deltaPaid);
       return {
         ...c,
-        totalBilled: billed,
-        totalPaid: paid,
-        balanceDue: Math.max(0, billed - paid)
+        totalBilled,
+        totalPaid,
+        balanceDue: Math.max(0, r2(totalBilled - totalPaid))
       };
     });
   };
@@ -3653,14 +3801,14 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       data.type === 'invoice' && data.status !== 'draft' && data.status !== 'cancelled'
         ? Math.min(totalAbs, Math.round(Math.abs(data.amountPaid || 0) * 100) / 100)
         : 0;
-    const computedStatus: InvoiceStatus =
-      data.type === 'invoice' && data.status !== 'draft' && data.status !== 'cancelled'
-        ? totalAbs > 0 && requestedPaidAbs >= totalAbs - 0.01
-          ? 'paid'
-          : requestedPaidAbs > 0.01
-          ? 'partial'
-          : data.status || 'sent'
-        : data.status;
+    const computedStatus: InvoiceStatus = resolveEffectiveInvoiceStatus({
+      type: data.type,
+      status: data.status || 'sent',
+      isReturn: isReturnDoc,
+      grandTotal: data.grandTotal,
+      amountPaid: requestedPaidAbs,
+      dueDate: data.dueDate
+    });
 
     const newInv: Invoice = {
       ...data,
@@ -3685,31 +3833,36 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         recordFirstPricesFromLines(targetCompanyId, 'selling', data.items, data.priceListId);
       }
       if (requestedPaidAbs > 0.01) {
-        addPaymentEntry({
-          companyId: targetCompanyId,
-          paymentNumber: `${isReturnDoc ? 'REF' : 'REC'}-${Date.now().toString().slice(-4)}`,
-          type: isReturnDoc ? 'pay' : 'receive',
-          partyType: 'client',
-          partyId: newInv.clientId,
-          partyName: newInv.clientName,
-          branchId: newInv.branchId,
-          branchName: newInv.branchName,
-          costCenterId: newInv.costCenterId,
-          costCenterName: newInv.costCenterName,
-          amount: requestedPaidAbs,
-          date: newInv.issueDate || new Date().toISOString().split('T')[0],
-          modeOfPayment: newInv.paymentMethod || 'cash',
-          bankOrCashAccountId: getDefaultCompanyBankAccountId(),
-          remarks: isReturnDoc
-            ? `صرف مسترد مرتجع المبيعات ${newInv.number}`
-            : computedStatus === 'paid'
-            ? `سداد قيمة الفاتورة ${newInv.number}`
-            : `دفعة مقدمة من الفاتورة ${newInv.number}`,
-          linkedInvoiceId: newInv.id,
-          linkedInvoiceNumber: newInv.number,
-          linkedDocType: 'sales_invoice',
-          status: 'confirmed'
-        });
+        addPaymentEntry(
+          {
+            companyId: targetCompanyId,
+            paymentNumber: `${isReturnDoc ? 'REF' : 'REC'}-${Date.now().toString().slice(-4)}`,
+            type: isReturnDoc ? 'pay' : 'receive',
+            partyType: 'client',
+            partyId: newInv.clientId,
+            partyName: newInv.clientName,
+            branchId: newInv.branchId,
+            branchName: newInv.branchName,
+            costCenterId: newInv.costCenterId,
+            costCenterName: newInv.costCenterName,
+            amount: requestedPaidAbs,
+            date: newInv.issueDate || new Date().toISOString().split('T')[0],
+            modeOfPayment: newInv.paymentMethod || 'cash',
+            bankOrCashAccountId: getDefaultCompanyBankAccountId(),
+            remarks: isReturnDoc
+              ? `صرف مسترد مرتجع المبيعات ${newInv.number}`
+              : computedStatus === 'paid'
+              ? `سداد قيمة الفاتورة ${newInv.number}`
+              : `دفعة مقدمة من الفاتورة ${newInv.number}`,
+            linkedInvoiceId: newInv.id,
+            linkedInvoiceNumber: newInv.number,
+            linkedDocType: 'sales_invoice',
+            allocations: [{ docId: newInv.id, amount: requestedPaidAbs }],
+            partyBalanceApplied: true,
+            status: 'confirmed'
+          },
+          { skipPartySync: true }
+        );
       }
     }
 
@@ -3932,7 +4085,11 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updatedTarget = {
           ...i,
           amountPaid: signedNewTotalPaid,
-          status: isFull ? ('paid' as const) : ('partial' as const)
+          status: resolveEffectiveInvoiceStatus({
+            ...i,
+            amountPaid: signedNewTotalPaid,
+            status: isFull ? 'paid' : 'partial'
+          })
         };
         return updatedTarget;
       }
@@ -3945,34 +4102,39 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setEditingInvoice(updatedTarget);
     }
 
-    const createdPayment = addPaymentEntry({
-      companyId: inv.companyId || activeCompany.id,
-      paymentNumber: `${isReturnDoc ? 'REF' : 'REC'}-${Date.now().toString().slice(-4)}`,
-      type: isReturnDoc ? 'pay' : 'receive',
-      partyType: 'client',
-      partyId: inv.clientId,
-      partyName: inv.clientName,
-      branchId: inv.branchId,
-      branchName: inv.branchName,
-      costCenterId: inv.costCenterId,
-      costCenterName: inv.costCenterName,
-      amount: installmentAbs,
-      date: options?.date || new Date().toISOString().split('T')[0],
-      modeOfPayment: options?.modeOfPayment || inv.paymentMethod || 'bank_transfer',
-      bankOrCashAccountId: options?.bankOrCashAccountId || getDefaultCompanyBankAccountId(),
-      referenceNumber: options?.referenceNumber,
-      remarks:
-        options?.remarks ||
-        (isReturnDoc
-          ? `صرف مسترد مرتجع المبيعات ${inv.number}`
-          : isFull && alreadyPaidAbs === 0
-          ? `سداد قيمة الفاتورة ${inv.number}`
-          : `دفعة من الفاتورة ${inv.number}`),
-      linkedInvoiceId: inv.id,
-      linkedInvoiceNumber: inv.number,
-      linkedDocType: 'sales_invoice',
-      status: 'confirmed'
-    });
+    const createdPayment = addPaymentEntry(
+      {
+        companyId: inv.companyId || activeCompany.id,
+        paymentNumber: `${isReturnDoc ? 'REF' : 'REC'}-${Date.now().toString().slice(-4)}`,
+        type: isReturnDoc ? 'pay' : 'receive',
+        partyType: 'client',
+        partyId: inv.clientId,
+        partyName: inv.clientName,
+        branchId: inv.branchId,
+        branchName: inv.branchName,
+        costCenterId: inv.costCenterId,
+        costCenterName: inv.costCenterName,
+        amount: installmentAbs,
+        date: options?.date || new Date().toISOString().split('T')[0],
+        modeOfPayment: options?.modeOfPayment || inv.paymentMethod || 'bank_transfer',
+        bankOrCashAccountId: options?.bankOrCashAccountId || getDefaultCompanyBankAccountId(),
+        referenceNumber: options?.referenceNumber,
+        remarks:
+          options?.remarks ||
+          (isReturnDoc
+            ? `صرف مسترد مرتجع المبيعات ${inv.number}`
+            : isFull && alreadyPaidAbs === 0
+            ? `سداد قيمة الفاتورة ${inv.number}`
+            : `دفعة من الفاتورة ${inv.number}`),
+        linkedInvoiceId: inv.id,
+        linkedInvoiceNumber: inv.number,
+        linkedDocType: 'sales_invoice',
+        allocations: [{ docId: inv.id, amount: installmentAbs }],
+        partyBalanceApplied: true,
+        status: 'confirmed'
+      },
+      { skipPartySync: true }
+    );
 
     addLog(
       isReturnDoc ? 'صرف مسترد مرتجع مبيعات' : 'تسجيل سداد فاتورة مبيعات',
@@ -4101,8 +4263,98 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setAllClients(prev => prev.map(c => (c.id === id ? { ...c, ...updated } : c)));
   };
 
-  const deleteClient = (id: string) => {
+  const inspectClientLinks = (id: string) => {
+    const client = allClients.find(c => c.id === id);
+    const invCount = allInvoices.filter(i => i.clientId === id).length;
+    const posCount = allPosInvoices.filter(p => p.clientId === id).length;
+    const payCount = allPaymentEntries.filter(p => p.partyType === 'client' && p.partyId === id).length;
+    const projCount = allProjects.filter(p => p.clientId === id).length + allProjectTasks.filter(t => t.clientId === id).length;
+    const contractCount = allContracts.filter(c => c.clientId === id).length;
+    const certCount = allCertificates.filter(c => c.partyType === 'client' && c.partyId === id).length;
+    const maintCount =
+      allMaintenanceSchedules.filter(s => s.customerId === id).length +
+      allMaintenanceVisits.filter(v => v.customerId === id).length +
+      allMaintenanceIssues.filter(i => i.customerId === id).length;
+    const healthCount =
+      allPatients.filter(p => p.customerId === id).length +
+      allReceptionBookings.filter(b => b.customerId === id).length;
+    const crmCount =
+      allCrmOpportunities.filter(o => o.opportunityFrom === 'client' && o.partyId === id).length +
+      allCrmActivities.filter(a => a.referenceType === 'client' && a.referenceId === id).length;
+    const hasBalanceHistory = Boolean(
+      client &&
+        (Math.abs(Number(client.balanceDue) || 0) > 0.01 ||
+          (Number(client.totalBilled) || 0) > 0.01 ||
+          (Number(client.totalPaid) || 0) > 0.01)
+    );
+    const linkedCount =
+      invCount + posCount + payCount + projCount + contractCount + certCount + maintCount + healthCount + crmCount;
+
+    const partsAr: string[] = [];
+    const partsEn: string[] = [];
+    if (invCount > 0) {
+      partsAr.push(`${invCount} فاتورة / عرض مبيعات`);
+      partsEn.push(`${invCount} sales document(s)`);
+    }
+    if (posCount > 0) {
+      partsAr.push(`${posCount} فاتورة نقطة بيع`);
+      partsEn.push(`${posCount} POS invoice(s)`);
+    }
+    if (payCount > 0) {
+      partsAr.push(`${payCount} سند قبض / صرف`);
+      partsEn.push(`${payCount} payment voucher(s)`);
+    }
+    if (projCount + contractCount + certCount > 0) {
+      const cnt = projCount + contractCount + certCount;
+      partsAr.push(`${cnt} مشروع / عقد / مستخلص`);
+      partsEn.push(`${cnt} project/contract/certificate(s)`);
+    }
+    if (maintCount > 0) {
+      partsAr.push(`${maintCount} سجل صيانة`);
+      partsEn.push(`${maintCount} maintenance record(s)`);
+    }
+    if (healthCount > 0) {
+      partsAr.push(`${healthCount} ملف طبي / حجز`);
+      partsEn.push(`${healthCount} healthcare record(s)`);
+    }
+    if (crmCount > 0) {
+      partsAr.push(`${crmCount} فرصة / نشاط CRM`);
+      partsEn.push(`${crmCount} CRM record(s)`);
+    }
+    if (linkedCount === 0 && hasBalanceHistory) {
+      partsAr.push('رصيد أو إجمالي معاملات مسجل');
+      partsEn.push('recorded financial balance');
+    }
+
+    return {
+      client,
+      hasLinks: linkedCount > 0 || hasBalanceHistory,
+      linkedCount: linkedCount || (hasBalanceHistory ? 1 : 0),
+      partsAr,
+      partsEn
+    };
+  };
+
+  const getClientTransactionsCount = (id: string) => inspectClientLinks(id).linkedCount;
+
+  const deleteClient = (id: string): EntityDeleteResult => {
+    const info = inspectClientLinks(id);
+    if (!info.client) {
+      return { ok: false, reason: 'not_found', messageAr: 'العميل غير موجود.', messageEn: 'Client not found.' };
+    }
+    if (info.hasLinks) {
+      const label = info.client.name;
+      return {
+        ok: false,
+        reason: 'has_transactions',
+        linkedCount: info.linkedCount,
+        messageAr: `لا يمكن حذف العميل «${label}» لوجود معاملات فعلية مرتبطة به على النظام (${info.partsAr.join('، ')}).`,
+        messageEn: `Cannot delete client "${label}" because they have linked transactions (${info.partsEn.join(', ')}).`
+      };
+    }
     setAllClients(prev => prev.filter(item => item.id !== id));
+    addLog('حذف عميل', info.client.name, 'client');
+    return { ok: true };
   };
 
   const addClientGroup = (data: Omit<ClientGroup, 'id' | 'createdAt'>): ClientGroup => {
@@ -4128,24 +4380,43 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // ----------------------------------------------------
   // BUYING ACTIONS
   // ----------------------------------------------------
-  const refreshSupplierBalances = (nextBills: PurchaseInvoice[], currentSuppliers: Supplier[]) => {
-    return currentSuppliers.map(s => {
-      if (!inActiveCompany(s)) return s;
-      const supplierBills = nextBills.filter(
-        b =>
-          inActiveCompany(b) &&
-          b.supplierId === s.id &&
+  const refreshSupplierBalances = (
+    nextBills: PurchaseInvoice[],
+    currentSuppliers: Supplier[],
+    prevBills: PurchaseInvoice[] = allPurchaseInvoices
+  ) => {
+    const sumForSupplier = (list: PurchaseInvoice[], supplierId: string, companyId: string) => {
+      let purchased = 0;
+      let paid = 0;
+      list.forEach(b => {
+        if (
+          (b.companyId || 'comp-1') === (companyId || 'comp-1') &&
+          b.supplierId === supplierId &&
           (b.docType || 'purchase_invoice') === 'purchase_invoice' &&
           b.status !== 'draft' &&
           b.status !== 'cancelled'
-      );
-      const purchased = supplierBills.reduce((sum, b) => sum + b.grandTotal, 0);
-      const paid = supplierBills.reduce((sum, b) => sum + b.amountPaid, 0);
+        ) {
+          purchased += Number(b.grandTotal) || 0;
+          paid += Number(b.amountPaid) || 0;
+        }
+      });
+      return { purchased, paid };
+    };
+    const r2 = (n: number) => Math.round(n * 100) / 100;
+    return currentSuppliers.map(s => {
+      const compId = s.companyId || activeCompany.id;
+      const prev = sumForSupplier(prevBills, s.id, compId);
+      const next = sumForSupplier(nextBills, s.id, compId);
+      const deltaPurchased = next.purchased - prev.purchased;
+      const deltaPaid = next.paid - prev.paid;
+      if (Math.abs(deltaPurchased) < 0.005 && Math.abs(deltaPaid) < 0.005) return s;
+      const totalPurchased = Math.max(0, r2((Number(s.totalPurchased) || 0) + deltaPurchased));
+      const totalPaid = r2((Number(s.totalPaid) || 0) + deltaPaid);
       return {
         ...s,
-        totalPurchased: purchased,
-        totalPaid: paid,
-        balanceDue: Math.max(0, purchased - paid)
+        totalPurchased,
+        totalPaid,
+        balanceDue: Math.max(0, r2(totalPurchased - totalPaid))
       };
     });
   };
@@ -4171,8 +4442,65 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setAllSuppliers(prev => prev.map(s => (s.id === id ? { ...s, ...updated } : s)));
   };
 
-  const deleteSupplier = (id: string) => {
+  const inspectSupplierLinks = (id: string) => {
+    const supplier = allSuppliers.find(s => s.id === id);
+    const billCount = allPurchaseInvoices.filter(b => b.supplierId === id).length;
+    const payCount = allPaymentEntries.filter(p => p.partyType === 'supplier' && p.partyId === id).length;
+    const certCount = allCertificates.filter(c => c.partyType === 'subcontractor' && c.partyId === id).length;
+    const hasBalanceHistory = Boolean(
+      supplier &&
+        (Math.abs(Number(supplier.balanceDue) || 0) > 0.01 ||
+          (Number(supplier.totalPurchased) || 0) > 0.01 ||
+          (Number(supplier.totalPaid) || 0) > 0.01)
+    );
+    const linkedCount = billCount + payCount + certCount;
+    const partsAr: string[] = [];
+    const partsEn: string[] = [];
+    if (billCount > 0) {
+      partsAr.push(`${billCount} فاتورة / أمر شراء`);
+      partsEn.push(`${billCount} purchase document(s)`);
+    }
+    if (payCount > 0) {
+      partsAr.push(`${payCount} سند صرف / قبض`);
+      partsEn.push(`${payCount} payment voucher(s)`);
+    }
+    if (certCount > 0) {
+      partsAr.push(`${certCount} مستخلص مقاول`);
+      partsEn.push(`${certCount} subcontractor certificate(s)`);
+    }
+    if (linkedCount === 0 && hasBalanceHistory) {
+      partsAr.push('رصيد أو إجمالي معاملات مسجل');
+      partsEn.push('recorded financial balance');
+    }
+    return {
+      supplier,
+      hasLinks: linkedCount > 0 || hasBalanceHistory,
+      linkedCount: linkedCount || (hasBalanceHistory ? 1 : 0),
+      partsAr,
+      partsEn
+    };
+  };
+
+  const getSupplierTransactionsCount = (id: string) => inspectSupplierLinks(id).linkedCount;
+
+  const deleteSupplier = (id: string): EntityDeleteResult => {
+    const info = inspectSupplierLinks(id);
+    if (!info.supplier) {
+      return { ok: false, reason: 'not_found', messageAr: 'المورد غير موجود.', messageEn: 'Supplier not found.' };
+    }
+    if (info.hasLinks) {
+      const label = info.supplier.name;
+      return {
+        ok: false,
+        reason: 'has_transactions',
+        linkedCount: info.linkedCount,
+        messageAr: `لا يمكن حذف المورد «${label}» لوجود معاملات فعلية مرتبطة به على النظام (${info.partsAr.join('، ')}).`,
+        messageEn: `Cannot delete supplier "${label}" because they have linked transactions (${info.partsEn.join(', ')}).`
+      };
+    }
     setAllSuppliers(prev => prev.filter(s => s.id !== id));
+    addLog('حذف مورد', info.supplier.name, 'purchase');
+    return { ok: true };
   };
 
   const addSupplierGroup = (data: Omit<SupplierGroup, 'id' | 'createdAt'>): SupplierGroup => {
@@ -4286,6 +4614,21 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       if (updated.attachments !== undefined) {
         safePatch.attachments = updated.attachments;
+      }
+      if (updated.dueDate !== undefined && updated.dueDate !== prevBill.dueDate) {
+        safePatch.dueDate = updated.dueDate;
+      }
+      if (updated.supplierInvoiceNo !== undefined && updated.supplierInvoiceNo !== prevBill.supplierInvoiceNo) {
+        safePatch.supplierInvoiceNo = updated.supplierInvoiceNo;
+      }
+      if (updated.notes !== undefined && updated.notes !== prevBill.notes) {
+        safePatch.notes = updated.notes;
+      }
+      if (updated.costCenterId !== undefined && updated.costCenterId !== prevBill.costCenterId) {
+        safePatch.costCenterId = updated.costCenterId;
+      }
+      if (updated.costCenterName !== undefined && updated.costCenterName !== prevBill.costCenterName) {
+        safePatch.costCenterName = updated.costCenterName;
       }
       if (Object.keys(safePatch).length > 0) {
         setAllPurchaseInvoices(prev =>
@@ -4431,34 +4774,39 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setAllPurchaseInvoices(nextAll);
     setAllSuppliers(prev => refreshSupplierBalances(nextAll, prev));
 
-    const createdPayment = addPaymentEntry({
-      companyId: bill.companyId || activeCompany.id,
-      paymentNumber: `${isReturnDoc ? 'REC' : 'PAY'}-${Date.now().toString().slice(-4)}`,
-      type: isReturnDoc ? 'receive' : 'pay',
-      partyType: 'supplier',
-      partyId: bill.supplierId,
-      partyName: bill.supplierName,
-      branchId: bill.branchId,
-      branchName: bill.branchName,
-      costCenterId: bill.costCenterId,
-      costCenterName: bill.costCenterName,
-      amount: installmentAbs,
-      date: options?.date || new Date().toISOString().split('T')[0],
-      modeOfPayment: options?.modeOfPayment || 'bank_transfer',
-      bankOrCashAccountId: options?.bankOrCashAccountId || getDefaultCompanyBankAccountId(),
-      referenceNumber: options?.referenceNumber,
-      remarks:
-        options?.remarks ||
-        (isReturnDoc
-          ? `تحصيل مسترد مرتجع المشتريات ${bill.billNumber}`
-          : isFull && alreadyPaidAbs === 0
-          ? `سداد مستحقات فاتورة الشراء ${bill.billNumber}`
-          : `دفعة من فاتورة الشراء ${bill.billNumber}`),
-      linkedInvoiceId: bill.id,
-      linkedInvoiceNumber: bill.billNumber,
-      linkedDocType: 'purchase_invoice',
-      status: 'confirmed'
-    });
+    const createdPayment = addPaymentEntry(
+      {
+        companyId: bill.companyId || activeCompany.id,
+        paymentNumber: `${isReturnDoc ? 'REC' : 'PAY'}-${Date.now().toString().slice(-4)}`,
+        type: isReturnDoc ? 'receive' : 'pay',
+        partyType: 'supplier',
+        partyId: bill.supplierId,
+        partyName: bill.supplierName,
+        branchId: bill.branchId,
+        branchName: bill.branchName,
+        costCenterId: bill.costCenterId,
+        costCenterName: bill.costCenterName,
+        amount: installmentAbs,
+        date: options?.date || new Date().toISOString().split('T')[0],
+        modeOfPayment: options?.modeOfPayment || 'bank_transfer',
+        bankOrCashAccountId: options?.bankOrCashAccountId || getDefaultCompanyBankAccountId(),
+        referenceNumber: options?.referenceNumber,
+        remarks:
+          options?.remarks ||
+          (isReturnDoc
+            ? `تحصيل مسترد مرتجع المشتريات ${bill.billNumber}`
+            : isFull && alreadyPaidAbs === 0
+            ? `سداد مستحقات فاتورة الشراء ${bill.billNumber}`
+            : `دفعة من فاتورة الشراء ${bill.billNumber}`),
+        linkedInvoiceId: bill.id,
+        linkedInvoiceNumber: bill.billNumber,
+        linkedDocType: 'purchase_invoice',
+        allocations: [{ docId: bill.id, amount: installmentAbs }],
+        partyBalanceApplied: true,
+        status: 'confirmed'
+      },
+      { skipPartySync: true }
+    );
 
     addLog(
       isReturnDoc ? 'تحصيل مسترد مرتجع مشتريات' : 'سداد فاتورة مشتريات مورد',
@@ -4623,8 +4971,32 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
   };
 
-  const deleteInventoryItem = (id: string) => {
+  const deleteInventoryItem = (id: string): EntityDeleteResult => {
+    const target = allInventory.find(i => i.id === id);
+    if (!target) {
+      return { ok: false, reason: 'not_found', messageAr: 'الصنف غير موجود.', messageEn: 'Item not found.' };
+    }
+    const salesRef = allInvoices.filter(inv => inv.items.some(it => it.productId === id)).length;
+    const purchRef = allPurchaseInvoices.filter(b => b.items.some(it => it.productId === id)).length;
+    const posRef = allPosInvoices.filter(p => p.items.some(it => it.productId === id)).length;
+    const stkRef = allStockEntries.filter(
+      e => e.itemId === id || (e.items && e.items.some(it => it.itemId === id))
+    ).length;
+    const recRef = allStockReconciliations.filter(r => r.items.some(it => it.itemId === id)).length;
+    const bomRef = allBoms.filter(b => b.itemId === id || b.items.some(m => m.itemId === id)).length;
+    const linkedCount = salesRef + purchRef + posRef + stkRef + recRef + bomRef;
+    if (linkedCount > 0) {
+      return {
+        ok: false,
+        reason: 'has_transactions',
+        linkedCount,
+        messageAr: `لا يمكن حذف الصنف «${target.name}» لوجود ${linkedCount} معاملة/سجل مرتبط به على النظام.`,
+        messageEn: `Cannot delete item "${target.name}" with ${linkedCount} linked transaction(s).`
+      };
+    }
     setAllInventory(prev => prev.filter(item => item.id !== id));
+    addLog('حذف صنف مخزني', target.name, 'stock');
+    return { ok: true };
   };
 
   const adjustStock = (id: string, delta: number, warehouseId?: string) => {
@@ -4735,10 +5107,29 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     addLog('تعديل بيانات مستودع', `مستودع #${id}`, 'stock');
   };
 
-  const deleteWarehouse = (id: string) => {
+  const deleteWarehouse = (id: string): EntityDeleteResult => {
     const wh = allWarehouses.find(w => w.id === id);
+    if (!wh) {
+      return { ok: false, reason: 'not_found', messageAr: 'المستودع غير موجود.', messageEn: 'Warehouse not found.' };
+    }
+    const linkedCount =
+      allStockEntries.filter(e => e.sourceWarehouseId === id || e.targetWarehouseId === id).length +
+      allInvoices.filter(i => i.warehouseId === id).length +
+      allPurchaseInvoices.filter(b => b.warehouseId === id).length +
+      allPosInvoices.filter(p => p.warehouseId === id).length +
+      allStockReconciliations.filter(r => r.warehouseId === id).length;
+    if (linkedCount > 0) {
+      return {
+        ok: false,
+        reason: 'has_transactions',
+        linkedCount,
+        messageAr: `لا يمكن حذف المستودع «${wh.name}» لوجود ${linkedCount} حركة/فاتورة مرتبطة به على النظام.`,
+        messageEn: `Cannot delete warehouse "${wh.name}" with ${linkedCount} linked transaction(s).`
+      };
+    }
     setAllWarehouses(prev => prev.filter(w => w.id !== id));
-    addLog('حذف مستودع', wh?.name || `مستودع #${id}`, 'stock');
+    addLog('حذف مستودع', wh.name, 'stock');
+    return { ok: true };
   };
 
   const deleteStockEntry = (id: string) => {
@@ -4997,8 +5388,16 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       return;
     }
+    const merged: JournalEntry | undefined = existing
+      ? { ...existing, ...updated, entryNumber: existing.entryNumber }
+      : undefined;
     setAllJournalEntries(prev => prev.map(j => (j.id === id ? { ...j, ...updated, entryNumber: j.entryNumber } : j)));
-    addLog('تعديل قيد يومية', existing?.entryNumber || `قيد #${id}`, 'journal', existing?.companyId);
+    if (existing && updated.status === 'submitted' && merged) {
+      applyJournalToChartOfAccounts(merged.lines, merged.companyId);
+      addLog('تأكيد وترحيل قيد يومية', `${merged.entryNumber} - ${merged.remarks}`, 'journal', merged.companyId);
+    } else {
+      addLog('تعديل قيد يومية', existing?.entryNumber || `قيد #${id}`, 'journal', existing?.companyId);
+    }
   };
 
   const confirmJournalEntry = (id: string) => {
@@ -5042,17 +5441,376 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { ok: true };
   };
 
-  const addPaymentEntry = (data: Omit<PaymentEntry, 'id' | 'createdAt'>): PaymentEntry => {
-    const newEntry: PaymentEntry = {
+  const applyConfirmedPaymentFinancialImpact = (pay: PaymentEntry): PaymentEntry => {
+    const r2 = (n: number) => Math.round(n * 100) / 100;
+    const absAmt = r2(Math.abs(Number(pay.amount) || 0));
+    if (
+      (pay.status || 'confirmed') !== 'confirmed' ||
+      pay.partyBalanceApplied ||
+      pay.type === 'transfer' ||
+      absAmt <= 0 ||
+      (pay.partyType !== 'supplier' && pay.partyType !== 'client')
+    ) {
+      return pay;
+    }
+
+    const compId = pay.companyId || activeCompany.id;
+    const normParty = (s?: string) => (s || '').trim().toLowerCase();
+
+    if (pay.partyType === 'supplier') {
+      const targetSup =
+        allSuppliers.find(s => (s.companyId || 'comp-1') === compId && s.id === pay.partyId) ||
+        allSuppliers.find(
+          s => (s.companyId || 'comp-1') === compId && normParty(s.name) === normParty(pay.partyName)
+        );
+      const supId = targetSup?.id || pay.partyId;
+      const isReturnRefund = pay.type === 'receive';
+      let remainingToAllocate = absAmt;
+      const allocations: { docId: string; amount: number }[] = [];
+      const allocMap = new Map<string, number>();
+
+      const hasExplicitLink = Boolean(pay.linkedInvoiceId || pay.linkedInvoiceNumber);
+      const candidateBills = allPurchaseInvoices
+        .filter(
+          b =>
+            (b.companyId || 'comp-1') === compId &&
+            (b.docType || 'purchase_invoice') === 'purchase_invoice' &&
+            b.status !== 'draft' &&
+            b.status !== 'cancelled'
+        )
+        .filter(b => {
+          if (hasExplicitLink) return doesPaymentMatchPurchaseBill(pay, b);
+          if (isReturnRefund) return false;
+          if (!supId) return false;
+          const isRet = Boolean(b.isReturn || b.grandTotal < 0);
+          return !isRet && b.supplierId === supId;
+        })
+        .sort((a, b) => (a.billDate || a.createdAt || '').localeCompare(b.billDate || b.createdAt || ''));
+
+      candidateBills.forEach(bill => {
+        if (remainingToAllocate <= 0.005) return;
+        const isRet = Boolean(bill.isReturn || bill.grandTotal < 0);
+        if (isReturnRefund !== isRet) return;
+        const totalAbs = Math.abs(Number(bill.grandTotal) || 0);
+        const alreadyPaidAbs = Math.abs(Number(bill.amountPaid) || 0);
+        const openAbs = Math.max(0, r2(totalAbs - alreadyPaidAbs));
+        if (openAbs <= 0.005) return;
+        const alloc = Math.min(openAbs, remainingToAllocate);
+        allocations.push({ docId: bill.id, amount: r2(alloc) });
+        allocMap.set(bill.id, r2(alloc));
+        remainingToAllocate = r2(remainingToAllocate - alloc);
+      });
+
+      if (allocMap.size > 0) {
+        setAllPurchaseInvoices(prev =>
+          prev.map(b => {
+            const alloc = allocMap.get(b.id);
+            if (!alloc) return b;
+            const isRet = Boolean(b.isReturn || b.grandTotal < 0);
+            const totalAbs = Math.abs(Number(b.grandTotal) || 0);
+            const newPaidAbs = Math.min(totalAbs, r2(Math.abs(Number(b.amountPaid) || 0) + alloc));
+            const isFull = totalAbs > 0 && newPaidAbs >= totalAbs - 0.01;
+            return {
+              ...b,
+              amountPaid: isRet ? -newPaidAbs : newPaidAbs,
+              status: isFull ? 'paid' : 'partial'
+            };
+          })
+        );
+      }
+
+      if (targetSup) {
+        const signedPaidDelta = pay.type === 'pay' ? absAmt : -absAmt;
+        setAllSuppliers(prev =>
+          prev.map(s => {
+            if (s.id !== targetSup.id) return s;
+            const nextPaid = r2((Number(s.totalPaid) || 0) + signedPaidDelta);
+            return {
+              ...s,
+              totalPaid: nextPaid,
+              balanceDue: Math.max(0, r2((Number(s.totalPurchased) || 0) - nextPaid))
+            };
+          })
+        );
+      }
+
+      return { ...pay, partyId: supId, allocations, partyBalanceApplied: true };
+    }
+
+    // Client payment ('receive' = collection from client, 'pay' = refund to client)
+    const targetClient =
+      allClients.find(c => (c.companyId || 'comp-1') === compId && c.id === pay.partyId) ||
+      allClients.find(
+        c => (c.companyId || 'comp-1') === compId && normParty(c.name) === normParty(pay.partyName)
+      );
+    const clientId = targetClient?.id || pay.partyId;
+    const isReturnRefund = pay.type === 'pay';
+    let remainingToAllocate = absAmt;
+    const allocations: { docId: string; amount: number }[] = [];
+    const allocMap = new Map<string, number>();
+
+    const hasExplicitLink = Boolean(pay.linkedInvoiceId || pay.linkedInvoiceNumber);
+    const candidateInvoices = allInvoices
+      .filter(
+        inv =>
+          (inv.companyId || 'comp-1') === compId &&
+          inv.type === 'invoice' &&
+          inv.status !== 'draft' &&
+          inv.status !== 'cancelled'
+      )
+      .filter(inv => {
+        if (hasExplicitLink) return doesPaymentMatchSalesInvoice(pay, inv);
+        if (isReturnRefund) return false;
+        if (!clientId) return false;
+        const isRet = Boolean(inv.isReturn || inv.grandTotal < 0);
+        return !isRet && inv.clientId === clientId;
+      })
+      .sort((a, b) => (a.issueDate || a.createdAt || '').localeCompare(b.issueDate || b.createdAt || ''));
+
+    candidateInvoices.forEach(inv => {
+      if (remainingToAllocate <= 0.005) return;
+      const isRet = Boolean(inv.isReturn || inv.grandTotal < 0);
+      if (isReturnRefund !== isRet) return;
+      const totalAbs = Math.abs(Number(inv.grandTotal) || 0);
+      const alreadyPaidAbs = Math.abs(Number(inv.amountPaid) || 0);
+      const openAbs = Math.max(0, r2(totalAbs - alreadyPaidAbs));
+      if (openAbs <= 0.005) return;
+      const alloc = Math.min(openAbs, remainingToAllocate);
+      allocations.push({ docId: inv.id, amount: r2(alloc) });
+      allocMap.set(inv.id, r2(alloc));
+      remainingToAllocate = r2(remainingToAllocate - alloc);
+    });
+
+    if (allocMap.size > 0) {
+      let updatedEditingInv: Invoice | null = null;
+      setAllInvoices(prev =>
+        prev.map(inv => {
+          const alloc = allocMap.get(inv.id);
+          if (!alloc) return inv;
+          const isRet = Boolean(inv.isReturn || inv.grandTotal < 0);
+          const totalAbs = Math.abs(Number(inv.grandTotal) || 0);
+          const newPaidAbs = Math.min(totalAbs, r2(Math.abs(Number(inv.amountPaid) || 0) + alloc));
+          const isFull = totalAbs > 0 && newPaidAbs >= totalAbs - 0.01;
+          const signedPaid = isRet ? -newPaidAbs : newPaidAbs;
+          const nextInv: Invoice = {
+            ...inv,
+            amountPaid: signedPaid,
+            status: resolveEffectiveInvoiceStatus({
+              ...inv,
+              amountPaid: signedPaid,
+              status: isFull ? 'paid' : 'partial'
+            })
+          };
+          if (editingInvoice?.id === inv.id) updatedEditingInv = nextInv;
+          return nextInv;
+        })
+      );
+      if (updatedEditingInv) setEditingInvoice(updatedEditingInv);
+    }
+
+    if (targetClient) {
+      const signedPaidDelta = pay.type === 'receive' ? absAmt : -absAmt;
+      setAllClients(prev =>
+        prev.map(c => {
+          if (c.id !== targetClient.id) return c;
+          const nextPaid = r2((Number(c.totalPaid) || 0) + signedPaidDelta);
+          return {
+            ...c,
+            totalPaid: nextPaid,
+            balanceDue: Math.max(0, r2((Number(c.totalBilled) || 0) - nextPaid))
+          };
+        })
+      );
+    }
+
+    return { ...pay, partyId: clientId, allocations, partyBalanceApplied: true };
+  };
+
+  const reverseConfirmedPaymentFinancialImpact = (pay: PaymentEntry): PaymentEntry => {
+    const r2 = (n: number) => Math.round(n * 100) / 100;
+    const absAmt = r2(Math.abs(Number(pay.amount) || 0));
+    if (pay.type === 'transfer' || absAmt <= 0 || (pay.partyType !== 'supplier' && pay.partyType !== 'client')) {
+      return { ...pay, allocations: undefined, partyBalanceApplied: false };
+    }
+
+    const compId = pay.companyId || activeCompany.id;
+    const normParty = (s?: string) => (s || '').trim().toLowerCase();
+
+    if (pay.partyBalanceApplied) {
+      const allocMap = new Map<string, number>();
+      (pay.allocations || []).forEach(a => {
+        if (a.amount > 0) allocMap.set(a.docId, r2((allocMap.get(a.docId) || 0) + a.amount));
+      });
+
+      if (pay.partyType === 'supplier') {
+        if (allocMap.size > 0) {
+          setAllPurchaseInvoices(prev =>
+            prev.map(b => {
+              const rev = allocMap.get(b.id);
+              if (!rev) return b;
+              const isRet = Boolean(b.isReturn || b.grandTotal < 0);
+              const nextPaidAbs = Math.max(0, r2(Math.abs(Number(b.amountPaid) || 0) - rev));
+              const totalAbs = Math.abs(Number(b.grandTotal) || 0);
+              const isFull = totalAbs > 0 && nextPaidAbs >= totalAbs - 0.01;
+              return {
+                ...b,
+                amountPaid: isRet ? -nextPaidAbs : nextPaidAbs,
+                status: b.status === 'cancelled' || b.status === 'draft' ? b.status : isFull ? 'paid' : nextPaidAbs > 0.01 ? 'partial' : 'submitted'
+              };
+            })
+          );
+        }
+        const targetSup =
+          allSuppliers.find(s => (s.companyId || 'comp-1') === compId && s.id === pay.partyId) ||
+          allSuppliers.find(
+            s => (s.companyId || 'comp-1') === compId && normParty(s.name) === normParty(pay.partyName)
+          );
+        if (targetSup) {
+          const signedPaidDelta = pay.type === 'pay' ? absAmt : -absAmt;
+          setAllSuppliers(prev =>
+            prev.map(s => {
+              if (s.id !== targetSup.id) return s;
+              const nextPaid = r2((Number(s.totalPaid) || 0) - signedPaidDelta);
+              return {
+                ...s,
+                totalPaid: nextPaid,
+                balanceDue: Math.max(0, r2((Number(s.totalPurchased) || 0) - nextPaid))
+              };
+            })
+          );
+        }
+      } else {
+        if (allocMap.size > 0) {
+          let updatedEditingInv: Invoice | null = null;
+          setAllInvoices(prev =>
+            prev.map(inv => {
+              const rev = allocMap.get(inv.id);
+              if (!rev) return inv;
+              const isRet = Boolean(inv.isReturn || inv.grandTotal < 0);
+              const nextPaidAbs = Math.max(0, r2(Math.abs(Number(inv.amountPaid) || 0) - rev));
+              const totalAbs = Math.abs(Number(inv.grandTotal) || 0);
+              const isFull = totalAbs > 0 && nextPaidAbs >= totalAbs - 0.01;
+              const signedPaid = isRet ? -nextPaidAbs : nextPaidAbs;
+              const nextInv: Invoice = {
+                ...inv,
+                amountPaid: signedPaid,
+                status:
+                  inv.status === 'cancelled' || inv.status === 'draft'
+                    ? inv.status
+                    : resolveEffectiveInvoiceStatus({
+                        ...inv,
+                        amountPaid: signedPaid,
+                        status: isFull ? 'paid' : nextPaidAbs > 0.01 ? 'partial' : 'sent'
+                      })
+              };
+              if (editingInvoice?.id === inv.id) updatedEditingInv = nextInv;
+              return nextInv;
+            })
+          );
+          if (updatedEditingInv) setEditingInvoice(updatedEditingInv);
+        }
+        const targetClient =
+          allClients.find(c => (c.companyId || 'comp-1') === compId && c.id === pay.partyId) ||
+          allClients.find(
+            c => (c.companyId || 'comp-1') === compId && normParty(c.name) === normParty(pay.partyName)
+          );
+        if (targetClient) {
+          const signedPaidDelta = pay.type === 'receive' ? absAmt : -absAmt;
+          setAllClients(prev =>
+            prev.map(c => {
+              if (c.id !== targetClient.id) return c;
+              const nextPaid = r2((Number(c.totalPaid) || 0) - signedPaidDelta);
+              return {
+                ...c,
+                totalPaid: nextPaid,
+                balanceDue: Math.max(0, r2((Number(c.totalBilled) || 0) - nextPaid))
+              };
+            })
+          );
+        }
+      }
+      return { ...pay, allocations: undefined, partyBalanceApplied: false };
+    }
+
+    // Fallback for legacy/sample pre-populated linked payment vouchers without partyBalanceApplied flag
+    if (pay.partyType === 'client') {
+      const matched = allInvoices.filter(
+        inv => inv.type === 'invoice' && inv.status !== 'cancelled' && doesPaymentMatchSalesInvoice(pay, inv)
+      );
+      if (matched.length > 0) {
+        const nextInvoices = allInvoices.map(inv => {
+          if (!doesPaymentMatchSalesInvoice(pay, inv)) return inv;
+          const isRet = Boolean(inv.isReturn || inv.grandTotal < 0);
+          const nextPaidAbs = Math.max(0, r2(Math.abs(inv.amountPaid || 0) - absAmt));
+          const totalAbs = Math.abs(inv.grandTotal);
+          const isFull = totalAbs > 0 && nextPaidAbs >= totalAbs - 0.01;
+          return {
+            ...inv,
+            amountPaid: isRet ? -nextPaidAbs : nextPaidAbs,
+            status: resolveEffectiveInvoiceStatus({
+              ...inv,
+              amountPaid: isRet ? -nextPaidAbs : nextPaidAbs,
+              status: isFull ? 'paid' : nextPaidAbs > 0.01 ? 'partial' : 'sent'
+            })
+          };
+        });
+        setAllInvoices(nextInvoices);
+        setAllClients(prev => refreshClientBalances(nextInvoices, prev, allInvoices));
+      }
+    } else if (pay.partyType === 'supplier') {
+      const matched = allPurchaseInvoices.filter(
+        b =>
+          (b.docType || 'purchase_invoice') === 'purchase_invoice' &&
+          b.status !== 'cancelled' &&
+          doesPaymentMatchPurchaseBill(pay, b)
+      );
+      if (matched.length > 0) {
+        const nextBills: PurchaseInvoice[] = allPurchaseInvoices.map((b): PurchaseInvoice => {
+          if (!doesPaymentMatchPurchaseBill(pay, b)) return b;
+          const isRet = Boolean(b.isReturn || b.grandTotal < 0);
+          const nextPaidAbs = Math.max(0, r2(Math.abs(b.amountPaid || 0) - absAmt));
+          const totalAbs = Math.abs(b.grandTotal);
+          const isFull = totalAbs > 0 && nextPaidAbs >= totalAbs - 0.01;
+          const nextStatus: PurchaseInvoice['status'] =
+            b.status === 'draft' ? 'draft' : isFull ? 'paid' : nextPaidAbs > 0.01 ? 'partial' : 'submitted';
+          return {
+            ...b,
+            amountPaid: isRet ? -nextPaidAbs : nextPaidAbs,
+            status: nextStatus
+          };
+        });
+        setAllPurchaseInvoices(nextBills);
+        setAllSuppliers(prev => refreshSupplierBalances(nextBills, prev, allPurchaseInvoices));
+      }
+    }
+
+    return { ...pay, allocations: undefined, partyBalanceApplied: false };
+  };
+
+  const addPaymentEntry = (
+    data: Omit<PaymentEntry, 'id' | 'createdAt'>,
+    options?: { skipPartySync?: boolean }
+  ): PaymentEntry => {
+    let newEntry: PaymentEntry = {
       ...data,
       companyId: data.companyId || activeCompany.id,
       status: data.status || 'confirmed',
       id: createUniqueId('pay'),
       createdAt: new Date().toISOString()
     };
+    if (newEntry.status === 'draft') {
+      newEntry = { ...newEntry, allocations: undefined, partyBalanceApplied: false };
+    } else if (newEntry.status === 'confirmed' && !options?.skipPartySync) {
+      newEntry = applyConfirmedPaymentFinancialImpact(newEntry);
+    }
+
     setAllPaymentEntries(prev => [newEntry, ...prev]);
     addLog(
-      newEntry.type === 'receive' ? 'إضافة سند قبض' : 'إضافة سند صرف',
+      newEntry.type === 'receive'
+        ? 'إضافة سند قبض'
+        : newEntry.type === 'transfer'
+        ? 'تسجيل نقل داخلي بين الحسابات'
+        : 'إضافة سند صرف',
       newEntry.paymentNumber,
       'payment',
       newEntry.companyId
@@ -5064,117 +5822,71 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return newEntry;
   };
 
-  const syncInvoicesAfterPaymentChange = (nextEntries: PaymentEntry[], affectedPay?: PaymentEntry) => {
-    if (!affectedPay) return;
-
-    const matchingSalesIds = new Set(
-      allInvoices
-        .filter(inv => inv.type === 'invoice' && inv.status !== 'cancelled' && doesPaymentMatchSalesInvoice(affectedPay, inv))
-        .map(inv => inv.id)
-    );
-    if (matchingSalesIds.size > 0) {
-      let updatedEditing: Invoice | null = null;
-      const nextInvoices = allInvoices.map(inv => {
-        if (!matchingSalesIds.has(inv.id)) return inv;
-        const paidAbs = nextEntries
-          .filter(p => p.status !== 'cancelled' && doesPaymentMatchSalesInvoice(p, inv))
-          .reduce((s, p) => s + Math.abs(Number(p.amount) || 0), 0);
-        const isRet = Boolean(inv.isReturn || inv.grandTotal < 0);
-        const totalAbs = Math.abs(inv.grandTotal);
-        const cappedAbs = Math.min(totalAbs, Math.round(paidAbs * 100) / 100);
-        const isFull = totalAbs > 0 && cappedAbs >= totalAbs - 0.01;
-        const nextStatus: InvoiceStatus =
-          inv.status === 'draft' ? 'draft' : isFull ? 'paid' : cappedAbs > 0.01 ? 'partial' : 'sent';
-        const nextInv: Invoice = {
-          ...inv,
-          amountPaid: isRet ? -cappedAbs : cappedAbs,
-          status: nextStatus
-        };
-        if (editingInvoice?.id === inv.id) updatedEditing = nextInv;
-        return nextInv;
-      });
-      setAllInvoices(nextInvoices);
-      setAllClients(prev => refreshClientBalances(nextInvoices, prev));
-      if (updatedEditing) setEditingInvoice(updatedEditing);
-    }
-
-    const matchingBillIds = new Set(
-      allPurchaseInvoices
-        .filter(
-          b =>
-            (b.docType || 'purchase_invoice') === 'purchase_invoice' &&
-            b.status !== 'cancelled' &&
-            doesPaymentMatchPurchaseBill(affectedPay, b)
-        )
-        .map(b => b.id)
-    );
-    if (matchingBillIds.size > 0) {
-      const nextBills = allPurchaseInvoices.map(b => {
-        if (!matchingBillIds.has(b.id)) return b;
-        const paidAbs = nextEntries
-          .filter(p => p.status !== 'cancelled' && doesPaymentMatchPurchaseBill(p, b))
-          .reduce((s, p) => s + Math.abs(Number(p.amount) || 0), 0);
-        const isRet = Boolean(b.isReturn || b.grandTotal < 0);
-        const totalAbs = Math.abs(b.grandTotal);
-        const cappedAbs = Math.min(totalAbs, Math.round(paidAbs * 100) / 100);
-        const isFull = totalAbs > 0 && cappedAbs >= totalAbs - 0.01;
-        const nextStatus: PurchaseInvoice['status'] =
-          b.status === 'draft' ? 'draft' : isFull ? 'paid' : cappedAbs > 0.01 ? 'partial' : 'submitted';
-        return {
-          ...b,
-          amountPaid: isRet ? -cappedAbs : cappedAbs,
-          status: nextStatus
-        };
-      });
-      setAllPurchaseInvoices(nextBills);
-      setAllSuppliers(prev => refreshSupplierBalances(nextBills, prev));
-    }
-  };
-
   const updatePaymentEntry = (id: string, updated: Partial<PaymentEntry>) => {
     const existing = allPaymentEntries.find(p => p.id === id);
-    if (existing && existing.status !== 'draft') {
-      const isCancelling = updated.status === 'cancelled' && existing.status !== 'cancelled';
+    if (!existing) return;
+
+    const existingEffectiveStatus = existing.status || 'confirmed';
+    if (existingEffectiveStatus !== 'draft') {
+      const isCancelling = updated.status === 'cancelled' && existingEffectiveStatus !== 'cancelled';
       const hasAttachments = updated.attachments !== undefined;
       if (isCancelling || hasAttachments) {
-        const nextEntries = allPaymentEntries.map(p =>
-          p.id === id
-            ? {
-                ...p,
-                ...(isCancelling ? { status: 'cancelled' as const } : {}),
-                ...(hasAttachments ? { attachments: updated.attachments } : {})
-              }
-            : p
-        );
-        setAllPaymentEntries(nextEntries);
+        let finalEntry: PaymentEntry = {
+          ...existing,
+          ...(isCancelling ? { status: 'cancelled' as const } : {}),
+          ...(hasAttachments ? { attachments: updated.attachments } : {})
+        };
         if (isCancelling) {
-          syncInvoicesAfterPaymentChange(nextEntries, { ...existing, status: 'cancelled' });
+          finalEntry = reverseConfirmedPaymentFinancialImpact(finalEntry);
           addLog('إلغاء سند قبض / صرف', existing.paymentNumber, 'payment', existing.companyId);
         }
+        setAllPaymentEntries(prev => prev.map(p => (p.id === id ? finalEntry : p)));
       }
       return;
     }
-    const nextEntries = allPaymentEntries.map(p => (p.id === id ? { ...p, ...updated, paymentNumber: p.paymentNumber } : p));
-    setAllPaymentEntries(nextEntries);
-    if (existing && (updated.status !== undefined || updated.amount !== undefined)) {
-      syncInvoicesAfterPaymentChange(nextEntries, { ...existing, ...updated });
+
+    // Draft entry being edited and/or confirmed atomically
+    let merged: PaymentEntry = {
+      ...existing,
+      ...updated,
+      paymentNumber: existing.paymentNumber
+    };
+    const isConfirming = updated.status === 'confirmed';
+    if (isConfirming) {
+      merged = applyConfirmedPaymentFinancialImpact({ ...merged, status: 'confirmed' });
     }
-    addLog('تعديل سند قبض / صرف', existing?.paymentNumber || `سند #${id}`, 'payment');
+    setAllPaymentEntries(prev => prev.map(p => (p.id === id ? merged : p)));
+
+    if (isConfirming) {
+      addLog(
+        merged.type === 'receive' ? 'تأكيد سند قبض' : merged.type === 'transfer' ? 'تأكيد نقل داخلي' : 'تأكيد سند صرف',
+        `${merged.paymentNumber} - ${formatCurrency(merged.amount)}`,
+        'payment',
+        merged.companyId
+      );
+      triggerWaPilotRulesRef.current?.('payment_entry', 'On Submit', merged as unknown as Record<string, unknown>);
+    } else {
+      addLog('تعديل سند قبض / صرف', existing.paymentNumber || `سند #${id}`, 'payment', existing.companyId);
+    }
   };
 
   const confirmPaymentEntry = (id: string) => {
     if (!hasPermission('accounting', 'post')) return;
     const pay = allPaymentEntries.find(p => p.id === id);
     if (!pay || pay.status !== 'draft') return;
-    const nextEntries = allPaymentEntries.map(p => (p.id === id ? { ...p, status: 'confirmed' as const } : p));
-    setAllPaymentEntries(nextEntries);
-    syncInvoicesAfterPaymentChange(nextEntries, { ...pay, status: 'confirmed' });
+    const confirmedPay = applyConfirmedPaymentFinancialImpact({ ...pay, status: 'confirmed' });
+    setAllPaymentEntries(prev => prev.map(p => (p.id === id ? confirmedPay : p)));
     addLog(
-      pay.type === 'receive' ? 'تأكيد سند قبض' : 'تأكيد سند صرف',
-      `${pay.paymentNumber} - ${formatCurrency(pay.amount)}`,
+      confirmedPay.type === 'receive'
+        ? 'تأكيد سند قبض'
+        : confirmedPay.type === 'transfer'
+        ? 'تأكيد نقل داخلي'
+        : 'تأكيد سند صرف',
+      `${confirmedPay.paymentNumber} - ${formatCurrency(confirmedPay.amount)}`,
       'payment',
-      pay.companyId
+      confirmedPay.companyId
     );
+    triggerWaPilotRulesRef.current?.('payment_entry', 'On Submit', confirmedPay as unknown as Record<string, unknown>);
   };
 
   const deletePaymentEntry = (
@@ -5189,9 +5901,10 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (effectiveStatus !== 'draft' && effectiveStatus !== 'cancelled') {
       return { ok: false, reason: 'must_cancel_first' };
     }
-    const nextEntries = allPaymentEntries.filter(p => p.id !== id);
-    setAllPaymentEntries(nextEntries);
-    syncInvoicesAfterPaymentChange(nextEntries, pay);
+    if (pay.partyBalanceApplied) {
+      reverseConfirmedPaymentFinancialImpact(pay);
+    }
+    setAllPaymentEntries(prev => prev.filter(p => p.id !== id));
     addLog('حذف سند قبض / صرف', pay.paymentNumber || `سند #${id}`, 'payment');
     return { ok: true };
   };
@@ -5324,6 +6037,324 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   // ----------------------------------------------------
+  // CUSTODY / PETTY CASH ACTIONS (العهدة)
+  // ----------------------------------------------------
+  const computeCustodyStatus = (transactions: CustodyTransaction[]): CustodyStatus => {
+    const confirmed = transactions.filter(t => t.status === 'confirmed');
+    const totalIn = confirmed
+      .filter(t => t.type === 'issue' || t.type === 'topup')
+      .reduce((s, t) => s + (Number(t.amount) || 0), 0);
+    const totalOut = confirmed
+      .filter(t => t.type === 'settlement' || t.type === 'return')
+      .reduce((s, t) => s + (Number(t.amount) || 0), 0);
+    const remaining = Math.round((totalIn - totalOut) * 100) / 100;
+    if (totalIn > 0 && remaining <= 0.01) return 'closed';
+    if (totalOut > 0.01) return 'partially_settled';
+    return 'open';
+  };
+
+  const ensureCustodyAccount = (): AccountNode => {
+    const existing =
+      chartOfAccounts.find(a => !a.isGroup && a.code === '1160') ||
+      chartOfAccounts.find(
+        a =>
+          !a.isGroup &&
+          a.rootType === 'Asset' &&
+          (a.nameAr.includes('العهد') || a.nameEn.toLowerCase().includes('custod') || a.nameEn.toLowerCase().includes('petty'))
+      );
+    if (existing) return existing;
+    const parentCurrent =
+      rawChartOfAccounts.find(a => a.code === '1100' && a.isGroup) ||
+      rawChartOfAccounts.find(a => a.code === '1000' && a.isGroup) ||
+      rawChartOfAccounts.find(a => a.rootType === 'Asset' && a.isGroup);
+    return addAccountNode({
+      companyId: activeCompany.id,
+      code: '1160',
+      nameAr: 'العهد النقدية وسلف الموظفين',
+      nameEn: 'Petty Cash & Custodies',
+      rootType: 'Asset',
+      parentId: parentCurrent?.id,
+      isGroup: false
+    });
+  };
+
+  const addCustody = (
+    data: Omit<CustodyRecord, 'id' | 'createdAt' | 'companyId' | 'transactions' | 'status'> & {
+      initialAmount?: number;
+      initialDescription?: string;
+      initialRef?: string;
+      autoConfirm?: boolean;
+    }
+  ): CustodyRecord => {
+    const custodyId = createUniqueId('cust');
+    const nowIso = new Date().toISOString();
+    const targetCompanyId = activeCompany.id;
+    const kind: 'cash' | 'asset' = data.custodyKind === 'asset' ? 'asset' : 'cash';
+    const initAmt = kind === 'asset' ? 0 : Math.round((Number(data.initialAmount) || 0) * 100) / 100;
+    const statusMode: 'draft' | 'confirmed' = data.autoConfirm !== false ? 'confirmed' : 'draft';
+    const initialTransactions: CustodyTransaction[] =
+      kind === 'cash' && initAmt > 0
+        ? [
+            {
+              id: createUniqueId('ctx'),
+              companyId: targetCompanyId,
+              custodyId,
+              date: data.openedDate || nowIso.split('T')[0],
+              type: 'issue',
+              amount: initAmt,
+              status: statusMode,
+              bankOrCashAccountId: data.sourceCashAccountId,
+              costCenterId: data.costCenterId,
+              costCenterName: data.costCenterName,
+              branchId: data.branchId,
+              branchName: data.branchName,
+              referenceNumber: data.initialRef,
+              description:
+                data.initialDescription ||
+                `صرف عهدة نقدية: ${data.title} (${data.custodianName})`,
+              createdAt: nowIso
+            }
+          ]
+        : [];
+
+    const { initialAmount: _ia, initialDescription: _id, initialRef: _ir, autoConfirm: _ac, ...rest } = data;
+    const newCustody: CustodyRecord = {
+      ...rest,
+      custodyKind: kind,
+      id: custodyId,
+      companyId: targetCompanyId,
+      transactions: initialTransactions,
+      status: kind === 'asset' ? 'open' : computeCustodyStatus(initialTransactions),
+      createdAt: nowIso
+    };
+    setAllCustodies(prev => [newCustody, ...prev]);
+
+    if (kind === 'asset' && data.assetId) {
+      setAllFixedAssets(prev =>
+        prev.map(a =>
+          a.id === data.assetId
+            ? { ...a, custodianName: data.custodianName }
+            : a
+        )
+      );
+    }
+
+    addLog(
+      kind === 'asset' ? 'تسليم عهدة أصل ثابت' : 'فتح وصرف عهدة جديدة',
+      kind === 'asset'
+        ? `${newCustody.custodyNumber} - ${data.assetName || data.title} (${newCustody.custodianName})`
+        : `${newCustody.custodyNumber} - ${newCustody.custodianName} (${formatCurrency(initAmt)})`,
+      kind === 'asset' ? 'asset' : 'payment',
+      targetCompanyId
+    );
+    return newCustody;
+  };
+
+  const updateCustody = (id: string, updated: Partial<CustodyRecord>) => {
+    const prevRecord = allCustodies.find(c => c.id === id);
+    setAllCustodies(prev =>
+      prev.map(c => {
+        if (c.id !== id) return c;
+        const nextTx = updated.transactions ?? c.transactions;
+        const nextStatus =
+          updated.status || ((c.custodyKind || 'cash') === 'asset' ? c.status : computeCustodyStatus(nextTx));
+        return {
+          ...c,
+          ...updated,
+          custodyNumber: c.custodyNumber,
+          status: nextStatus
+        };
+      })
+    );
+    if (prevRecord && (prevRecord.custodyKind || 'cash') === 'asset' && prevRecord.status !== 'closed') {
+      const nextAssetId = updated.assetId !== undefined ? updated.assetId : prevRecord.assetId;
+      const nextCustodianName =
+        updated.custodianName !== undefined ? updated.custodianName : prevRecord.custodianName;
+      if (prevRecord.assetId && nextAssetId !== prevRecord.assetId) {
+        setAllFixedAssets(prev =>
+          prev.map(a =>
+            a.id === prevRecord.assetId && a.custodianName === prevRecord.custodianName
+              ? { ...a, custodianName: '' }
+              : a
+          )
+        );
+      }
+      if (nextAssetId && (updated.custodianName !== undefined || updated.assetId !== undefined)) {
+        setAllFixedAssets(prev =>
+          prev.map(a => (a.id === nextAssetId ? { ...a, custodianName: nextCustodianName } : a))
+        );
+      }
+    }
+  };
+
+  const returnAssetCustody = (custodyId: string, returnedDate?: string, returnedNotes?: string) => {
+    const target = allCustodies.find(c => c.id === custodyId);
+    if (!target || (target.custodyKind || 'cash') !== 'asset') return;
+    const retDate = returnedDate || new Date().toISOString().split('T')[0];
+    setAllCustodies(prev =>
+      prev.map(c =>
+        c.id === custodyId
+          ? {
+              ...c,
+              status: 'closed' as const,
+              returnedDate: retDate,
+              closedDate: retDate,
+              returnedNotes: returnedNotes?.trim() || c.returnedNotes
+            }
+          : c
+      )
+    );
+    if (target.assetId) {
+      setAllFixedAssets(prev =>
+        prev.map(a =>
+          a.id === target.assetId && a.custodianName === target.custodianName
+            ? { ...a, custodianName: '' }
+            : a
+        )
+      );
+    }
+    addLog(
+      'استرداد عهدة أصل ثابت وإغلاقها',
+      `${target.custodyNumber} - ${target.assetName || target.title} (${target.custodianName})`,
+      'asset',
+      target.companyId
+    );
+  };
+
+  const deleteCustody = (id: string): { ok: boolean; reason?: 'has_confirmed_tx' | 'no_permission' } => {
+    if (!hasPermission('accounting', 'delete')) {
+      return { ok: false, reason: 'no_permission' };
+    }
+    const target = allCustodies.find(c => c.id === id);
+    if (!target) return { ok: true };
+    if (target.transactions.some(tx => tx.status === 'confirmed')) {
+      return { ok: false, reason: 'has_confirmed_tx' };
+    }
+    if ((target.custodyKind || 'cash') === 'asset' && target.assetId && target.status !== 'closed') {
+      setAllFixedAssets(prev =>
+        prev.map(a =>
+          a.id === target.assetId && a.custodianName === target.custodianName
+            ? { ...a, custodianName: '' }
+            : a
+        )
+      );
+    }
+    setAllCustodies(prev => prev.filter(c => c.id !== id));
+    addLog('حذف سجل عهدة', target.custodyNumber, 'payment', target.companyId);
+    return { ok: true };
+  };
+
+  const addCustodyTransaction = (
+    custodyId: string,
+    txData: Omit<CustodyTransaction, 'id' | 'custodyId' | 'createdAt' | 'companyId'>
+  ): CustodyTransaction | null => {
+    const target = allCustodies.find(c => c.id === custodyId);
+    if (!target) return null;
+    const newTx: CustodyTransaction = {
+      ...txData,
+      id: createUniqueId('ctx'),
+      custodyId,
+      companyId: target.companyId || activeCompany.id,
+      createdAt: new Date().toISOString()
+    };
+    setAllCustodies(prev =>
+      prev.map(c => {
+        if (c.id !== custodyId) return c;
+        const nextTransactions = [newTx, ...c.transactions];
+        const nextStatus = computeCustodyStatus(nextTransactions);
+        return {
+          ...c,
+          transactions: nextTransactions,
+          status: nextStatus,
+          closedDate: nextStatus === 'closed' ? txData.date : undefined
+        };
+      })
+    );
+    const typeLabel =
+      newTx.type === 'issue'
+        ? 'صرف عهدة'
+        : newTx.type === 'topup'
+        ? 'تعزيز عهدة'
+        : newTx.type === 'settlement'
+        ? 'تسوية مصروف من العهدة'
+        : 'رد باقي العهدة للخزنة';
+    addLog(typeLabel, `${target.custodyNumber} - ${formatCurrency(newTx.amount)}`, 'payment', target.companyId);
+    return newTx;
+  };
+
+  const updateCustodyTransaction = (
+    custodyId: string,
+    txId: string,
+    updated: Partial<CustodyTransaction>
+  ) => {
+    const target = allCustodies.find(c => c.id === custodyId);
+    if (!target) return;
+    setAllCustodies(prev =>
+      prev.map(c => {
+        if (c.id !== custodyId) return c;
+        const nextTransactions = c.transactions.map(t =>
+          t.id === txId
+            ? {
+                ...t,
+                ...updated,
+                id: t.id,
+                custodyId: t.custodyId
+              }
+            : t
+        );
+        const nextStatus = computeCustodyStatus(nextTransactions);
+        return {
+          ...c,
+          transactions: nextTransactions,
+          status: nextStatus,
+          closedDate: nextStatus === 'closed' ? updated.date || c.closedDate || new Date().toISOString().split('T')[0] : undefined
+        };
+      })
+    );
+    addLog('تعديل حركة عهدة', `${target.custodyNumber}`, 'payment', target.companyId);
+  };
+
+  const confirmCustodyTransaction = (custodyId: string, txId: string) => {
+    if (!hasPermission('accounting', 'post')) return;
+    setAllCustodies(prev =>
+      prev.map(c => {
+        if (c.id !== custodyId) return c;
+        const nextTransactions = c.transactions.map(t =>
+          t.id === txId && t.status === 'draft' ? { ...t, status: 'confirmed' as const } : t
+        );
+        const nextStatus = computeCustodyStatus(nextTransactions);
+        return { ...c, transactions: nextTransactions, status: nextStatus };
+      })
+    );
+  };
+
+  const cancelCustodyTransaction = (custodyId: string, txId: string) => {
+    if (!hasPermission('accounting', 'post')) return;
+    setAllCustodies(prev =>
+      prev.map(c => {
+        if (c.id !== custodyId) return c;
+        const nextTransactions = c.transactions.map(t =>
+          t.id === txId ? { ...t, status: 'cancelled' as const } : t
+        );
+        const nextStatus = computeCustodyStatus(nextTransactions);
+        return { ...c, transactions: nextTransactions, status: nextStatus, closedDate: nextStatus === 'closed' ? c.closedDate : undefined };
+      })
+    );
+  };
+
+  const deleteCustodyTransaction = (custodyId: string, txId: string) => {
+    if (!hasPermission('accounting', 'delete')) return;
+    setAllCustodies(prev =>
+      prev.map(c => {
+        if (c.id !== custodyId) return c;
+        const nextTransactions = c.transactions.filter(t => t.id !== txId || t.status === 'confirmed');
+        const nextStatus = computeCustodyStatus(nextTransactions);
+        return { ...c, transactions: nextTransactions, status: nextStatus };
+      })
+    );
+  };
+
+  // ----------------------------------------------------
   // FIXED ASSETS ACTIONS (الأصول الثابتة)
   // ----------------------------------------------------
   const addFixedAsset = (
@@ -5394,12 +6425,29 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     addLog('تحديث بيانات أصل ثابت', updated.name || id, 'asset');
   };
 
-  const deleteFixedAsset = (id: string) => {
+  const deleteFixedAsset = (id: string): EntityDeleteResult => {
     const target = allFixedAssets.find(a => a.id === id);
-    setAllFixedAssets(prev => prev.filter(a => a.id !== id));
-    if (target) {
-      addLog('حذف أصل من السجل', `${target.assetCode} - ${target.name}`, 'asset');
+    if (!target) {
+      return { ok: false, reason: 'not_found', messageAr: 'الأصل غير موجود.', messageEn: 'Asset not found.' };
     }
+    const custodyLinks = allCustodies.filter(c => c.assetId === id).length;
+    const maintLinks =
+      allMaintenanceSchedules.filter(s => s.assetId === id).length +
+      allMaintenanceVisits.filter(v => v.assetId === id).length +
+      allMaintenanceIssues.filter(i => i.assetId === id).length;
+    const linkedCount = custodyLinks + maintLinks;
+    if (linkedCount > 0) {
+      return {
+        ok: false,
+        reason: 'has_transactions',
+        linkedCount,
+        messageAr: `لا يمكن حذف الأصل «${target.name}» لوجود ${linkedCount} عهدة أو سجل صيانة مرتبط به على النظام.`,
+        messageEn: `Cannot delete fixed asset "${target.name}" with ${linkedCount} linked custody/maintenance record(s).`
+      };
+    }
+    setAllFixedAssets(prev => prev.filter(a => a.id !== id));
+    addLog('حذف أصل من السجل', `${target.assetCode} - ${target.name}`, 'asset');
+    return { ok: true };
   };
 
   const addAssetCategory = (
@@ -5484,8 +6532,102 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
   };
 
-  const deleteEmployee = (id: string) => {
+  const inspectEmployeeLinks = (id: string) => {
+    const emp = allEmployees.find(e => e.id === id);
+    const slipCount = allSalarySlips.filter(s => s.employeeId === id).length;
+    const attCount = allAttendanceRecords.filter(a => a.employeeId === id).length;
+    const penCount = allHrPenaltiesRewards.filter(r => r.employeeId === id).length;
+    const claimCount = allEmployeeExpenseClaims.filter(c => c.employeeId === id).length;
+    const leaveCount = allHrLeaveRequests.filter(l => l.employeeId === id).length;
+    const payCount = allPaymentEntries.filter(p => p.partyType === 'employee' && p.partyId === id).length;
+    const custodyCount = allCustodies.filter(c => c.custodianType === 'employee' && c.custodianId === id).length;
+    const taskCount = allProjectTasks.filter(t => t.employeeId === id).length;
+    const jobCardCount = allJobCards.filter(j => j.employeeId === id).length;
+    const maintCount =
+      allMaintenanceSchedules.filter(s => s.assignedToId === id).length +
+      allMaintenanceVisits.filter(v => v.technicianId === id).length +
+      allMaintenanceIssues.filter(i => i.assignedToId === id).length;
+    const posCount =
+      allPosSessions.filter(s => s.cashierId === id).length +
+      allPosInvoices.filter(p => p.cashierId === id).length;
+    const linkedCount =
+      slipCount +
+      attCount +
+      penCount +
+      claimCount +
+      leaveCount +
+      payCount +
+      custodyCount +
+      taskCount +
+      jobCardCount +
+      maintCount +
+      posCount;
+
+    const partsAr: string[] = [];
+    const partsEn: string[] = [];
+    if (slipCount > 0) {
+      partsAr.push(`${slipCount} مسير/قسيمة راتب`);
+      partsEn.push(`${slipCount} salary slip(s)`);
+    }
+    if (custodyCount > 0) {
+      partsAr.push(`${custodyCount} عهدة`);
+      partsEn.push(`${custodyCount} custody record(s)`);
+    }
+    if (payCount > 0) {
+      partsAr.push(`${payCount} سند صرف / قبض`);
+      partsEn.push(`${payCount} payment voucher(s)`);
+    }
+    if (claimCount > 0) {
+      partsAr.push(`${claimCount} مطالبة مصروفات`);
+      partsEn.push(`${claimCount} expense claim(s)`);
+    }
+    if (penCount > 0) {
+      partsAr.push(`${penCount} جزاء / مكافأة`);
+      partsEn.push(`${penCount} penalty/bonus record(s)`);
+    }
+    if (attCount > 0) {
+      partsAr.push(`${attCount} سجل حضور`);
+      partsEn.push(`${attCount} attendance record(s)`);
+    }
+    if (leaveCount > 0) {
+      partsAr.push(`${leaveCount} طلب إجازة`);
+      partsEn.push(`${leaveCount} leave request(s)`);
+    }
+    if (taskCount + jobCardCount + maintCount + posCount > 0) {
+      const otherCnt = taskCount + jobCardCount + maintCount + posCount;
+      partsAr.push(`${otherCnt} مهمة / عملية تشغيلية`);
+      partsEn.push(`${otherCnt} operational task(s)`);
+    }
+
+    return {
+      emp,
+      hasLinks: linkedCount > 0,
+      linkedCount,
+      partsAr,
+      partsEn
+    };
+  };
+
+  const getEmployeeTransactionsCount = (id: string) => inspectEmployeeLinks(id).linkedCount;
+
+  const deleteEmployee = (id: string): EntityDeleteResult => {
+    const info = inspectEmployeeLinks(id);
+    if (!info.emp) {
+      return { ok: false, reason: 'not_found', messageAr: 'الموظف غير موجود.', messageEn: 'Employee not found.' };
+    }
+    if (info.hasLinks) {
+      const label = info.emp.name;
+      return {
+        ok: false,
+        reason: 'has_transactions',
+        linkedCount: info.linkedCount,
+        messageAr: `لا يمكن حذف الموظف «${label}» لوجود معاملات فعلية مرتبطة به على النظام (${info.partsAr.join('، ')}).`,
+        messageEn: `Cannot delete employee "${label}" because they have linked transactions (${info.partsEn.join(', ')}).`
+      };
+    }
     setAllEmployees(prev => prev.filter(e => e.id !== id));
+    addLog('حذف ملف موظف', info.emp.name, 'user');
+    return { ok: true };
   };
 
   const setEmployeeAttendance = (empId: string, status: Employee['todayStatus']) => {
@@ -7980,20 +9122,23 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
 
     // Record refund payment entry
-    addPaymentEntry({
-      companyId,
-      paymentNumber: `POS-REF-${Date.now().toString().slice(-4)}`,
-      type: 'pay',
-      partyType: 'client',
-      partyId: orig.clientId,
-      partyName: orig.clientName,
-      amount: absTotal,
-      date: dateStr,
-      modeOfPayment: modeCode,
-      bankOrCashAccountId: chosenMethod?.defaultAccountId || getDefaultCompanyBankAccountId(),
-      remarks: `استرداد مرتجع نقطة بيع ${returnNo} مقابل ${orig.posInvoiceNo}`,
-      status: 'confirmed'
-    });
+    addPaymentEntry(
+      {
+        companyId,
+        paymentNumber: `POS-REF-${Date.now().toString().slice(-4)}`,
+        type: 'pay',
+        partyType: 'client',
+        partyId: orig.clientId,
+        partyName: orig.clientName,
+        amount: absTotal,
+        date: dateStr,
+        modeOfPayment: modeCode,
+        bankOrCashAccountId: chosenMethod?.defaultAccountId || getDefaultCompanyBankAccountId(),
+        remarks: `استرداد مرتجع نقطة بيع ${returnNo} مقابل ${orig.posInvoiceNo}`,
+        status: 'confirmed'
+      },
+      { skipPartySync: true }
+    );
 
     // Update currently open session or original session
     const activeOpenSession =
@@ -8373,21 +9518,24 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const paymentHistory: ReceptionBookingPaymentRecord[] = [];
     if (collected > 0 && cashAccountId) {
       const payNo = `REC-HC-${Date.now().toString().slice(-5)}`;
-      const pe = addPaymentEntry({
-        companyId,
-        paymentNumber: payNo,
-        type: 'receive',
-        partyType: 'client',
-        partyId: booking.customerId,
-        partyName: booking.patientName,
-        amount: collected,
-        date: today,
-        modeOfPayment: modeOfPayment || 'نقداً (خزينة الكاش)',
-        bankOrCashAccountId: cashAccountId,
-        referenceNumber: invNumber,
-        remarks: `تحصيل حجز استقبال ${booking.bookingNumber}`,
-        status: 'confirmed'
-      });
+      const pe = addPaymentEntry(
+        {
+          companyId,
+          paymentNumber: payNo,
+          type: 'receive',
+          partyType: 'client',
+          partyId: booking.customerId,
+          partyName: booking.patientName,
+          amount: collected,
+          date: today,
+          modeOfPayment: modeOfPayment || 'نقداً (خزينة الكاش)',
+          bankOrCashAccountId: cashAccountId,
+          referenceNumber: invNumber,
+          remarks: `تحصيل حجز استقبال ${booking.bookingNumber}`,
+          status: 'confirmed'
+        },
+        { skipPartySync: true }
+      );
       paymentHistory.push({
         id: `rbph-${Date.now()}`,
         postingDate: today,
@@ -8512,21 +9660,24 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const arAcc = getReceivableAccountForCompany(companyId);
 
     const peNo = `PE-HC-${Date.now().toString().slice(-5)}`;
-    const pe = addPaymentEntry({
-      companyId,
-      paymentNumber: peNo,
-      type: 'receive',
-      partyType: 'client',
-      partyId: booking.customerId,
-      partyName: booking.patientName,
-      amount,
-      date: today,
-      modeOfPayment: payment.modeOfPayment,
-      bankOrCashAccountId: payment.cashAccountId,
-      referenceNumber: booking.refSalesInvoiceNumber,
-      remarks: `سداد متبقي حجز ${booking.bookingNumber}`,
-      status: 'confirmed'
-    });
+    const pe = addPaymentEntry(
+      {
+        companyId,
+        paymentNumber: peNo,
+        type: 'receive',
+        partyType: 'client',
+        partyId: booking.customerId,
+        partyName: booking.patientName,
+        amount,
+        date: today,
+        modeOfPayment: payment.modeOfPayment,
+        bankOrCashAccountId: payment.cashAccountId,
+        referenceNumber: booking.refSalesInvoiceNumber,
+        remarks: `سداد متبقي حجز ${booking.bookingNumber}`,
+        status: 'confirmed'
+      },
+      { skipPartySync: true }
+    );
 
     if (cashAcc && arAcc) {
       addJournalEntry({
@@ -8724,21 +9875,24 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const cashAcc = allChartOfAccounts.find(a => a.id === refundCashAccId);
         const arAcc = getReceivableAccountForCompany(companyId);
 
-        addPaymentEntry({
-          companyId,
-          paymentNumber: returnInvNumber,
-          type: 'pay',
-          partyType: 'client',
-          partyId: booking.customerId,
-          partyName: booking.patientName,
-          amount: paidBeforeCancel,
-          date: today,
-          modeOfPayment: booking.modeOfPayment || 'نقداً (خزينة الكاش)',
-          bankOrCashAccountId: refundCashAccId,
-          referenceNumber: booking.refSalesInvoiceNumber,
-          remarks: `مرتجع إلغاء حجز ${booking.bookingNumber}: ${cleanReason}`,
-          status: 'confirmed'
-        });
+        addPaymentEntry(
+          {
+            companyId,
+            paymentNumber: returnInvNumber,
+            type: 'pay',
+            partyType: 'client',
+            partyId: booking.customerId,
+            partyName: booking.patientName,
+            amount: paidBeforeCancel,
+            date: today,
+            modeOfPayment: booking.modeOfPayment || 'نقداً (خزينة الكاش)',
+            bankOrCashAccountId: refundCashAccId,
+            referenceNumber: booking.refSalesInvoiceNumber,
+            remarks: `مرتجع إلغاء حجز ${booking.bookingNumber}: ${cleanReason}`,
+            status: 'confirmed'
+          },
+          { skipPartySync: true }
+        );
 
         if (cashAcc && arAcc) {
           addJournalEntry({
@@ -8871,21 +10025,24 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
     }
 
-    const pe = addPaymentEntry({
-      companyId,
-      paymentNumber: `REF-HC-${Date.now().toString().slice(-4)}`,
-      type: 'pay',
-      partyType: 'client',
-      partyId: booking.customerId,
-      partyName: booking.patientName,
-      amount: refundAmt,
-      date: today,
-      modeOfPayment: booking.modeOfPayment || 'نقداً (خزينة الكاش)',
-      bankOrCashAccountId: refundCashAccId,
-      referenceNumber: booking.refSalesInvoiceNumber,
-      remarks: `[مرتجع دفعة حجز ${booking.bookingNumber}] ${cleanReason}`,
-      status: 'confirmed'
-    });
+    const pe = addPaymentEntry(
+      {
+        companyId,
+        paymentNumber: `REF-HC-${Date.now().toString().slice(-4)}`,
+        type: 'pay',
+        partyType: 'client',
+        partyId: booking.customerId,
+        partyName: booking.patientName,
+        amount: refundAmt,
+        date: today,
+        modeOfPayment: booking.modeOfPayment || 'نقداً (خزينة الكاش)',
+        bankOrCashAccountId: refundCashAccId,
+        referenceNumber: booking.refSalesInvoiceNumber,
+        remarks: `[مرتجع دفعة حجز ${booking.bookingNumber}] ${cleanReason}`,
+        status: 'confirmed'
+      },
+      { skipPartySync: true }
+    );
 
     const nextPaid = Math.max(0, Math.round((booking.paidAmount - refundAmt) * 100) / 100);
     const nextOutstanding = Math.max(0, Math.round((booking.total - nextPaid) * 100) / 100);
@@ -9785,6 +10942,48 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     addLog('حذف حقل مخصص', `${docType} (${fieldId})`, 'build');
   };
 
+  const updateDocTypeSectionTitle: ErpContextType['updateDocTypeSectionTitle'] = (
+    docType,
+    titleAr,
+    titleEn
+  ) => {
+    const compId = activeCompany.id;
+    const nowIso = new Date().toISOString();
+    const cleanAr = titleAr.trim();
+    const cleanEn = titleEn !== undefined ? titleEn.trim() : undefined;
+    setAllDocTypeCustomizations(prev => {
+      const existing = prev.find(
+        d => (d.companyId || 'comp-1') === compId && d.docType === docType
+      );
+      if (existing) {
+        return prev.map(d =>
+          d.id === existing.id
+            ? {
+                ...d,
+                customSectionTitleAr: cleanAr || undefined,
+                customSectionTitleEn:
+                  cleanEn !== undefined ? cleanEn || undefined : d.customSectionTitleEn,
+                updatedAt: nowIso
+              }
+            : d
+        );
+      }
+      return [
+        ...prev,
+        {
+          id: `dtc-${compId}-${docType}`,
+          companyId: compId,
+          docType,
+          customSectionTitleAr: cleanAr || undefined,
+          customSectionTitleEn: cleanEn || undefined,
+          standardOverrides: {},
+          customFields: [],
+          updatedAt: nowIso
+        }
+      ];
+    });
+  };
+
   const addCustomReport: ErpContextType['addCustomReport'] = rep => {
     const created: CustomReportDefinition = {
       ...rep,
@@ -10159,6 +11358,7 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       paymentMethods: allPaymentMethods,
       paymentEntries: allPaymentEntries,
       expenses: allExpenses,
+      custodies: allCustodies,
       fixedAssets: allFixedAssets,
       assetCategories: allAssetCategories,
       projects: allProjects,
@@ -10264,6 +11464,7 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (data.paymentMethods) setAllPaymentMethods(deduplicateRecordsById(data.paymentMethods));
       if (data.paymentEntries) setAllPaymentEntries(deduplicateRecordsById(data.paymentEntries));
       if (data.expenses) setAllExpenses(deduplicateRecordsById(data.expenses));
+      if (data.custodies) setAllCustodies(deduplicateRecordsById(data.custodies));
       if (data.fixedAssets) setAllFixedAssets(deduplicateRecordsById(data.fixedAssets));
       if (data.assetCategories) setAllAssetCategories(deduplicateRecordsById(data.assetCategories));
       if (data.projects) setAllProjects(data.projects);
@@ -14284,9 +15485,16 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const totalPurchasesPaid = validPurchaseBills.reduce((sum, b) => sum + b.amountPaid, 0);
   const outstandingPayables = Math.max(0, totalPurchases - totalPurchasesPaid);
 
-  const totalExpenses = paymentEntries
-    .filter(p => p.type === 'pay' && p.status !== 'draft' && p.status !== 'cancelled' && p.partyType !== 'supplier')
-    .reduce((sum, p) => sum + p.amount, 0);
+  const custodySettledExpenses = custodies
+    .filter(c => (c.custodyKind || 'cash') !== 'asset')
+    .flatMap(c => c.transactions || [])
+    .filter(tx => tx.status === 'confirmed' && tx.type === 'settlement')
+    .reduce((sum, tx) => sum + (Number(tx.amount) || 0), 0);
+
+  const totalExpenses =
+    paymentEntries
+      .filter(p => p.type === 'pay' && p.status !== 'draft' && p.status !== 'cancelled' && p.partyType !== 'supplier')
+      .reduce((sum, p) => sum + p.amount, 0) + custodySettledExpenses;
   const netProfit = totalCollected - (totalPurchasesPaid + totalExpenses);
 
   const stockValuation = inventory
@@ -14401,6 +15609,7 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         addClient,
         updateClient,
         deleteClient,
+        getClientTransactionsCount,
         addClientGroup,
         updateClientGroup,
         deleteClientGroup,
@@ -14431,6 +15640,7 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         addSupplier,
         updateSupplier,
         deleteSupplier,
+        getSupplierTransactionsCount,
         addSupplierGroup,
         updateSupplierGroup,
         deleteSupplierGroup,
@@ -14440,6 +15650,16 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         cancelPurchaseInvoice,
         markPurchaseInvoicePaid,
         convertPurchaseOrderToInvoice,
+        purchaseInvoiceModalOpen,
+        purchaseInvoiceModalDocType,
+        purchaseInvoicePreselectedSupplierId,
+        purchaseInvoiceStartAsReturn,
+        purchaseInvoiceReturnTarget,
+        editingPurchaseInvoice,
+        openPurchaseInvoiceModal,
+        closePurchaseInvoiceModal,
+        focusedBuyingBillId,
+        setFocusedBuyingBillId,
 
         inventory,
         warehouses,
@@ -14511,6 +15731,18 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updateExpense,
         deleteExpense,
 
+        custodies,
+        addCustody,
+        updateCustody,
+        returnAssetCustody,
+        deleteCustody,
+        addCustodyTransaction,
+        updateCustodyTransaction,
+        confirmCustodyTransaction,
+        cancelCustodyTransaction,
+        deleteCustodyTransaction,
+        ensureCustodyAccount,
+
         fixedAssets,
         addFixedAsset,
         updateFixedAsset,
@@ -14525,6 +15757,7 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         addEmployee,
         updateEmployee,
         deleteEmployee,
+        getEmployeeTransactionsCount,
         setEmployeeAttendance,
         hrDepartments,
         addHrDepartment,
@@ -14739,6 +15972,7 @@ export const ErpProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         addDocTypeCustomField,
         updateDocTypeCustomField,
         deleteDocTypeCustomField,
+        updateDocTypeSectionTitle,
         customReports,
         addCustomReport,
         updateCustomReport,

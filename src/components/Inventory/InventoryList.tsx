@@ -52,6 +52,7 @@ export const InventoryList: React.FC = () => {
     deleteInventoryItem,
     formatCurrency,
     settings,
+    systemSettings,
     updateSettings,
     getDocTypeConfig,
     evaluateBuildRules,
@@ -61,7 +62,9 @@ export const InventoryList: React.FC = () => {
   const isAr = language === 'ar';
   const [searchTerm, setSearchTerm] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | ItemType>('all');
-  const [viewMode, setViewMode] = useState<'table' | 'cards'>('table');
+  const [viewMode, setViewMode] = useState<'table' | 'cards'>(
+    systemSettings?.defaultListView === 'cards' ? 'cards' : 'table'
+  );
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -1296,6 +1299,8 @@ export const InventoryList: React.FC = () => {
                 values={customFields}
                 onChange={setCustomFields}
                 isAr={isAr}
+                titleAr={itemDocCfg.customSectionTitleAr}
+                titleEn={itemDocCfg.customSectionTitleEn}
               />
 
               {saveNotice && (

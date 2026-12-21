@@ -35,14 +35,17 @@ import {
   Wrench,
   Store,
   Stethoscope,
-  Hammer,
-  FileSpreadsheet,
-  Monitor,
   Maximize2,
   Minimize2,
   Bot,
   Bell,
-  QrCode
+  QrCode,
+  Wallet,
+  Users,
+  Truck,
+  Hammer,
+  Monitor,
+  FileSpreadsheet
 } from 'lucide-react';
 import { WhatsAppIcon } from './Common/WhatsAppIcon';
 import { NotificationsCenter } from './NotificationsCenter';
@@ -66,6 +69,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenMobileMenu }) => {
   const {
     activeTab,
     setActiveTab,
+    setAccountingSubTab,
     setBuildSubTab,
     layoutMode,
     language,
@@ -146,17 +150,130 @@ export const Header: React.FC<HeaderProps> = ({ onOpenMobileMenu }) => {
         tab: 'accounting',
         titleAr: 'الشركات والفروع والهيكل المؤسسي',
         titleEn: 'Companies, Branches & Fiscal Years',
-        categoryAr: 'المحاسبة العامة',
-        categoryEn: 'Accounting',
+        categoryAr: 'الشركات',
+        categoryEn: 'Companies',
         icon: GitFork,
         action: () => openCompaniesDirectory()
       },
       { id: 'apps', tab: 'apps', titleAr: 'التطبيقات', titleEn: 'Applications', categoryAr: 'الواجهة الرئيسية', categoryEn: 'Launcher', icon: LayoutGrid },
       { id: 'dash', tab: 'dashboard', titleAr: 'الصفحة الرئيسية والمؤشرات', titleEn: 'Home Workspace', categoryAr: 'مساحة العمل', categoryEn: 'Workspace', icon: Home },
-      { id: 'coa', tab: 'accounting', titleAr: 'دليل الحسابات', titleEn: 'Chart of Accounts Tree', categoryAr: 'المحاسبة العامة', categoryEn: 'Accounting', icon: BookOpen },
-      { id: 'jv', tab: 'accounting', titleAr: 'قيود اليومية', titleEn: 'Journal Entries Ledger', categoryAr: 'المحاسبة العامة', categoryEn: 'Accounting', icon: BookOpen },
-      { id: 'pay-in', tab: 'accounting', titleAr: 'سندات القبض والصرف', titleEn: 'Payment Entries', categoryAr: 'المحاسبة العامة', categoryEn: 'Accounting', icon: CreditCard },
-      { id: 'cc', tab: 'accounting', titleAr: 'مراكز التكلفة والربحية', titleEn: 'Cost Centers', categoryAr: 'المحاسبة العامة', categoryEn: 'Accounting', icon: Target },
+      {
+        id: 'coa',
+        tab: 'accounting',
+        titleAr: 'دليل الحسابات',
+        titleEn: 'Chart of Accounts Tree',
+        categoryAr: 'دليل الحسابات',
+        categoryEn: 'Chart of Accounts',
+        icon: BookOpen,
+        action: () => {
+          setAccountingSubTab('coa');
+          setActiveTab('accounting');
+        }
+      },
+      {
+        id: 'acc-rec',
+        tab: 'accounting',
+        titleAr: 'حسابات مدينة - العملاء وفواتير المبيعات وسندات القبض',
+        titleEn: 'Receivables - Clients, Sales Invoices & Receipts',
+        categoryAr: 'المحاسبة والمالية',
+        categoryEn: 'Accounting',
+        icon: Users,
+        action: () => {
+          setAccountingSubTab('receivables');
+          setActiveTab('accounting');
+        }
+      },
+      {
+        id: 'acc-pay',
+        tab: 'accounting',
+        titleAr: 'حسابات دائنة - الموردين وفواتير المشتريات وسندات الصرف',
+        titleEn: 'Payables - Suppliers, Purchase Bills & Payments',
+        categoryAr: 'المحاسبة والمالية',
+        categoryEn: 'Accounting',
+        icon: Truck,
+        action: () => {
+          setAccountingSubTab('payables');
+          setActiveTab('accounting');
+        }
+      },
+      {
+        id: 'acc-trs',
+        tab: 'accounting',
+        titleAr: 'الخزنة - النقدية والبنوك وكشف حساب الخزنة',
+        titleEn: 'Treasury - Cashboxes, Banks & Treasury Statement',
+        categoryAr: 'المحاسبة والمالية',
+        categoryEn: 'Accounting',
+        icon: Wallet,
+        action: () => {
+          setAccountingSubTab('treasury');
+          setActiveTab('accounting');
+        }
+      },
+      {
+        id: 'acc-custody',
+        tab: 'accounting',
+        titleAr: 'العهد - صرف وتسوية وإقفال عهد الموظفين',
+        titleEn: 'Custody - Petty Cash & Employee Advances',
+        categoryAr: 'المحاسبة والمالية',
+        categoryEn: 'Accounting',
+        icon: Wallet,
+        action: () => {
+          setAccountingSubTab('custody');
+          setActiveTab('accounting');
+        }
+      },
+      {
+        id: 'pay-in',
+        tab: 'accounting',
+        titleAr: 'السندات - سندات القبض والصرف والنقل الداخلي',
+        titleEn: 'Vouchers - Receipts, Payments & Internal Transfers',
+        categoryAr: 'السندات',
+        categoryEn: 'Vouchers',
+        icon: CreditCard,
+        action: () => {
+          setAccountingSubTab('payments');
+          setActiveTab('accounting');
+        }
+      },
+      {
+        id: 'jv',
+        tab: 'accounting',
+        titleAr: 'قيود اليومية',
+        titleEn: 'Journal Entries Ledger',
+        categoryAr: 'قيود اليومية',
+        categoryEn: 'Journal Entries',
+        icon: BookOpen,
+        action: () => {
+          setAccountingSubTab('journals');
+          setActiveTab('accounting');
+        }
+      },
+      {
+        id: 'acc-assets',
+        tab: 'accounting',
+        titleAr: 'الأصول الثابتة والإهلاك',
+        titleEn: 'Fixed Assets & Depreciation',
+        categoryAr: 'الأصول الثابتة',
+        categoryEn: 'Fixed Assets',
+        icon: BookOpen,
+        action: () => {
+          setAccountingSubTab('assets');
+          setActiveTab('accounting');
+        }
+      },
+      {
+        id: 'cc',
+        tab: 'accounting',
+        titleAr: 'مراكز التكلفة والربحية',
+        titleEn: 'Cost Centers',
+        categoryAr: 'مراكز التكلفة',
+        categoryEn: 'Cost Centers',
+        icon: Target,
+        action: () => {
+          setAccountingSubTab('cost_centers');
+          setActiveTab('accounting');
+        }
+      },
       { id: 'inv', tab: 'selling', titleAr: 'فواتير المبيعات', titleEn: 'Sales Invoices', categoryAr: 'المبيعات', categoryEn: 'Selling', icon: TrendingUp },
       { id: 'pos-term', tab: 'pos', titleAr: 'شاشة الكاشير ونقاط البيع', titleEn: 'POS Cashier Terminal & Shifts', categoryAr: 'نقاط البيع', categoryEn: 'Point of Sale', icon: Store },
       { id: 'crm', tab: 'selling', titleAr: 'العملاء', titleEn: 'Customers', categoryAr: 'المبيعات', categoryEn: 'Selling', icon: TrendingUp },
@@ -173,10 +290,38 @@ export const Header: React.FC<HeaderProps> = ({ onOpenMobileMenu }) => {
       { id: 'cont', tab: 'projects', titleAr: 'العقود والمستخلصات', titleEn: 'Contracts & Certificates', categoryAr: 'المشاريع', categoryEn: 'Projects', icon: FolderKanban },
       { id: 'emp', tab: 'hr', titleAr: 'الموظفون والحضور', titleEn: 'Employees & Attendance', categoryAr: 'الموارد البشرية', categoryEn: 'HR', icon: UserCheck },
       { id: 'pay', tab: 'payroll', titleAr: 'الرواتب والأجور', titleEn: 'Payroll', categoryAr: 'الرواتب والأجور', categoryEn: 'Payroll', icon: CreditCard },
-      { id: 'acc-rep', tab: 'accounting', titleAr: 'التقارير المحاسبية والأرباح والميزانية والأصول', titleEn: 'Accounting & Asset Reports', categoryAr: 'التقارير', categoryEn: 'Reports', icon: BarChart3 },
+      {
+        id: 'acc-rep',
+        tab: 'accounting',
+        titleAr: 'التقارير المالية والمحاسبية والأرباح والميزانية والأستاذ العام',
+        titleEn: 'Financial Statements, Trial Balance & General Ledger',
+        categoryAr: 'التقارير المالية',
+        categoryEn: 'Financial Reports',
+        icon: BarChart3,
+        action: () => {
+          setAccountingSubTab('reports');
+          setActiveTab('accounting');
+        }
+      },
       { id: 'sel-rep', tab: 'selling', titleAr: 'تقارير المبيعات والتحصيل', titleEn: 'Sales Reports', categoryAr: 'التقارير', categoryEn: 'Reports', icon: BarChart3 },
       { id: 'buy-rep', tab: 'buying', titleAr: 'تقارير المشتريات والموردين', titleEn: 'Purchase Reports', categoryAr: 'التقارير', categoryEn: 'Reports', icon: BarChart3 },
       { id: 'stk-rep', tab: 'stock', titleAr: 'تقارير المخزون والنواقص والأرصدة', titleEn: 'Stock Reports', categoryAr: 'التقارير', categoryEn: 'Reports', icon: BarChart3 },
+      { id: 'wa-pilot', tab: 'wa_pilot', titleAr: 'الرسائل والتواصل - واتساب وإيميل و SMS والتنبيهات التلقائية', titleEn: 'Messaging - WhatsApp, Email, SMS & Notifications', categoryAr: 'الاتصالات', categoryEn: 'Messaging', icon: WhatsAppIcon },
+      { id: 'zatca-mod', tab: 'zatca', titleAr: 'ZATCA - فاتورة، شهادات CSID، QR و UBL XML', titleEn: 'ZATCA - Fatoora, CSID, QR & UBL 2.1 XML', categoryAr: 'الامتثال الضريبي', categoryEn: 'Tax & Compliance', icon: QrCode },
+      { id: 'ai-module', tab: 'ai', titleAr: 'الذكاء الاصطناعي - سؤال السيستم والتقارير وتحليل البيانات', titleEn: 'AI Intelligence - System Q&A, Reports & Analytics', categoryAr: 'الذكاء الاصطناعي', categoryEn: 'AI Intelligence', icon: Bot },
+      { id: 'usr', tab: 'users', titleAr: 'المستخدمون والصلاحيات', titleEn: 'Users & Permissions', categoryAr: 'الإدارة', categoryEn: 'Administration', icon: ShieldCheck },
+      {
+        id: 'notif-settings',
+        tab: 'users',
+        titleAr: 'إعدادات الإشعارات - إشعارات النظام والمستندات المفتوحة والبريد',
+        titleEn: 'Notification Settings - System Alerts, Open Documents & Email',
+        categoryAr: 'تفضيلات المستخدم',
+        categoryEn: 'Preferences',
+        icon: Bell,
+        action: () => {
+          if (currentUser?.id) openUserProfile(currentUser.id, 'notifications');
+        }
+      },
       {
         id: 'data-imp',
         tab: 'build',
@@ -216,26 +361,18 @@ export const Header: React.FC<HeaderProps> = ({ onOpenMobileMenu }) => {
           setActiveTab('build');
         }
       },
-      { id: 'wa-pilot', tab: 'wa_pilot', titleAr: 'الرسائل والتواصل - واتساب وإيميل و SMS والتنبيهات التلقائية', titleEn: 'Messaging - WhatsApp, Email, SMS & Notifications', categoryAr: 'الاتصالات', categoryEn: 'Messaging', icon: WhatsAppIcon },
-      { id: 'zatca-mod', tab: 'zatca', titleAr: 'ZATCA - فاتورة، شهادات CSID، QR و UBL XML', titleEn: 'ZATCA - Fatoora, CSID, QR & UBL 2.1 XML', categoryAr: 'الامتثال الضريبي', categoryEn: 'Tax & Compliance', icon: QrCode },
-      { id: 'ai-module', tab: 'ai', titleAr: 'الذكاء الاصطناعي - سؤال السيستم والتقارير وتحليل البيانات', titleEn: 'AI Intelligence - System Q&A, Reports & Analytics', categoryAr: 'الذكاء الاصطناعي', categoryEn: 'AI Intelligence', icon: Bot },
-      { id: 'usr', tab: 'users', titleAr: 'المستخدمون والصلاحيات', titleEn: 'Users & Permissions', categoryAr: 'الإدارة', categoryEn: 'Administration', icon: ShieldCheck },
-      { id: 'bld', tab: 'build', titleAr: 'استوديو البناء والتخصيص - التطبيقات، الطباعة، الحقول، التقارير والترجمة', titleEn: 'Build Studio - Apps, Print Formats, Fields, Reports & Translations', categoryAr: 'البناء والتخصيص', categoryEn: 'Build', icon: Hammer },
       {
-        id: 'notif-settings',
-        tab: 'users',
-        titleAr: 'إعدادات الإشعارات - إشعارات النظام والمستندات المفتوحة والبريد',
-        titleEn: 'Notification Settings - System Alerts, Open Documents & Email',
-        categoryAr: 'تفضيلات المستخدم',
-        categoryEn: 'Preferences',
-        icon: Bell,
-        action: () => {
-          if (currentUser?.id) openUserProfile(currentUser.id, 'notifications');
-        }
+        id: 'bld',
+        tab: 'build',
+        titleAr: 'استوديو البناء والتخصيص - التطبيقات، الطباعة، الحقول، التقارير والترجمة',
+        titleEn: 'Build Studio - Apps, Print Formats, Fields, Reports & Translations',
+        categoryAr: 'البناء والتخصيص',
+        categoryEn: 'Build',
+        icon: Hammer
       },
       { id: 'set', tab: 'settings', titleAr: 'إعدادات النظام', titleEn: 'System Settings', categoryAr: 'إعدادات النظام', categoryEn: 'System Settings', icon: Settings }
     ],
-    [openInvoiceModal, openCompaniesDirectory, setBuildSubTab, setActiveTab, openUserProfile, currentUser?.id]
+    [openInvoiceModal, openCompaniesDirectory, setAccountingSubTab, setBuildSubTab, setActiveTab, openUserProfile, currentUser?.id]
   );
 
   const searchResults = useMemo(() => {

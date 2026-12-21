@@ -16,11 +16,13 @@ import { ProjectsModule } from './modules/projects';
 import { HrModule } from './modules/hr';
 import { PayrollModule } from './modules/payroll';
 import { UsersModule } from './modules/users';
+import { BuildModule } from './modules/build';
 import { SettingsModule } from './modules/settings';
 import { WaPilotModule, SendWhatsAppModal } from './modules/wa-pilot';
 import { ZatcaModule } from './modules/zatca';
 import { AiModule } from './modules/ai';
 import { InvoiceModal } from './components/Invoices/InvoiceModal';
+import { PurchaseInvoiceModal } from './components/Purchases/PurchaseInvoiceModal';
 import { InvoicePrintView } from './components/Invoices/InvoicePrintView';
 import { PdfExportPortal } from './components/Common/PdfExportPortal';
 import { LiveTranslationApplier } from './components/Common/LiveTranslationApplier';
@@ -168,6 +170,7 @@ const MainLayout: React.FC = () => {
               {activeTab === 'zatca' && <ZatcaModule />}
               {activeTab === 'ai' && <AiModule />}
               {activeTab === 'users' && <UsersModule />}
+              {activeTab === 'build' && <BuildModule />}
               {activeTab === 'settings' && <SettingsModule />}
             </>
           )}
@@ -176,6 +179,7 @@ const MainLayout: React.FC = () => {
 
       {/* Invoicing & Messaging Modal Dialogs */}
       <InvoiceModal />
+      <PurchaseInvoiceModal />
       <InvoicePrintView />
       <SendWhatsAppModal />
       <PdfExportPortal />

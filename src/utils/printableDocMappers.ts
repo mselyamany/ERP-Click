@@ -215,16 +215,19 @@ export function mapPaymentVoucherToPrintable(
   isAr: boolean
 ): PrintableDocData {
   const isReceive = voucher.type === 'receive';
+  const isTransfer = voucher.type === 'transfer';
   const typeLabel = isReceive
     ? isAr ? 'سند قبض مالي' : 'Receipt Voucher'
+    : isTransfer
+    ? isAr ? 'سند نقل داخلي بين الحسابات' : 'Internal Transfer Voucher'
     : isAr ? 'سند صرف مالي' : 'Payment Voucher';
 
   return {
     docType: 'payment_voucher',
     number: voucher.paymentNumber,
     issueDate: voucher.date,
-    partyLabelAr: isReceive ? 'استلمنا من السادة:' : 'يصرف للسادة / المستفيد:',
-    partyLabelEn: isReceive ? 'Received From:' : 'Paid To:',
+    partyLabelAr: isReceive ? 'استلمنا من السادة:' : isTransfer ? 'تفاصيل النقل الداخلي:' : 'يصرف للسادة / المستفيد:',
+    partyLabelEn: isReceive ? 'Received From:' : isTransfer ? 'Internal Transfer:' : 'Paid To:',
     partyName: voucher.partyName,
     status: voucher.status === 'draft' ? 'draft' : voucher.status === 'cancelled' ? 'cancelled' : 'paid',
     costCenterName: voucher.costCenterName,

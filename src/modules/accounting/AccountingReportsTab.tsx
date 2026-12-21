@@ -1,6 +1,17 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useState, useEffect } from 'react';
 import { useErp } from '../../context/ErpContext';
-import { Printer, Search } from 'lucide-react';
+import {
+  Printer,
+  Search,
+  BookText,
+  TrendingUp,
+  Scale,
+  Receipt,
+  FileSpreadsheet,
+  Target,
+  Landmark,
+  Briefcase
+} from 'lucide-react';
 import { AssetCategory, AssetStatus } from './types';
 import { ASSET_CATEGORY_LABELS, ASSET_STATUS_LABELS } from './FixedAssetsTab';
 import {
@@ -10,8 +21,22 @@ import {
 } from '../../components/Common/ReportDateRangeFilter';
 import { AccountingChartsPanel } from './AccountingChartsPanel';
 import { CustomReportsSection } from '../../components/Common/CustomReportsSection';
+import { computeCustodyTotals } from './CustodyTab';
+import { GeneralLedgerTab } from './GeneralLedgerTab';
 
-export const AccountingReportsTab: React.FC = () => {
+export type FinancialReportTabId =
+  | 'gl'
+  | 'pnl'
+  | 'balance_sheet'
+  | 'vat'
+  | 'trial_balance'
+  | 'cost_centers'
+  | 'assets'
+  | 'custodies';
+
+export const AccountingReportsTab: React.FC<{ initialTab?: FinancialReportTabId }> = ({
+  initialTab = 'gl'
+}) => {
   const {
     stats,
     invoices,
@@ -27,18 +52,25 @@ export const AccountingReportsTab: React.FC = () => {
     formatCurrency,
     language,
     getExpenseCategoryLabel,
-    fixedAssets
+    fixedAssets,
+    custodies
   } = useErp();
 
   const isAr = language === 'ar';
-  const [reportTab, setReportTab] = useState<
-    'pnl' | 'balance_sheet' | 'vat' | 'trial_balance' | 'cost_centers' | 'assets'
-  >('pnl');
+  const [reportTab, setReportTab] = useState<FinancialReportTabId>(initialTab);
+
+  useEffect(() => {
+    setReportTab(initialTab);
+  }, [initialTab]);
   const [selectedCostCenterId, setSelectedCostCenterId] = useState<string>('all');
   const [assetSearch, setAssetSearch] = useState('');
   const [assetAccountFilter, setAssetAccountFilter] = useState<string>('all');
   const [assetCategoryFilter, setAssetCategoryFilter] = useState<AssetCategory | 'all'>('all');
   const [assetStatusFilter, setAssetStatusFilter] = useState<AssetStatus | 'all'>('all');
+  const [custodySearch, setCustodySearch] = useState('');
+  const [custodyKindFilter, setCustodyKindFilter] = useState<'all' | 'cash' | 'asset'>('all');
+  const [custodyStatusFilter, setCustodyStatusFilter] = useState<'all' | 'open' | 'partially_settled' | 'closed'>('all');
+  const [custodyCustodianFilter, setCustodyCustodianFilter] = useState<string>('all');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
 
@@ -64,6 +96,10 @@ export const AccountingReportsTab: React.FC = () => {
   const periodAssets = useMemo(
     () => fixedAssets.filter(a => isDateInRange(a.purchaseDate, dateFrom, dateTo)),
     [fixedAssets, dateFrom, dateTo]
+  );
+  const periodCustodies = useMemo(
+    () => custodies.filter(c => isDateInRange(c.openedDate, dateFrom, dateTo)),
+    [custodies, dateFrom, dateTo]
   );
 
   const validPeriodInvoices = periodInvoices.filter(i => i.type === 'invoice' && i.status !== 'cancelled');
@@ -184,74 +220,52 @@ export const AccountingReportsTab: React.FC = () => {
     [chartOfAccounts]
   );
 
-  return (
-    <div className="space-y-5">
-      {/* Report Selector & Print Toolbar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl no-print">
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
-          <button
-            onClick={() => setReportTab('pnl')}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
-              reportTab === 'pnl'
-                ? 'bg-indigo-600 text-white shadow-xs'
-                : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
-            }`}
-          >
-            {isAr ? 'قائمة الأرباح والخسائر' : 'Profit & Loss'}
-          </button>
-          <button
-            onClick={() => setReportTab('balance_sheet')}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
-              reportTab === 'balance_sheet'
-                ? 'bg-indigo-600 text-white shadow-xs'
-                : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
-            }`}
-          >
-            {isAr ? 'قائمة المركز المالي' : 'Balance Sheet'}
-          </button>
-          <button
-            onClick={() => setReportTab('vat')}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
-              reportTab === 'vat'
-                ? 'bg-indigo-600 text-white shadow-xs'
-                : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
-            }`}
-          >
-            {isAr ? 'الإقرار الضريبي' : 'VAT Statement'}
-          </button>
-          <button
-            onClick={() => setReportTab('trial_balance')}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
-              reportTab === 'trial_balance'
-                ? 'bg-indigo-600 text-white shadow-xs'
-                : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
-            }`}
-          >
-            {isAr ? 'ميزان المراجعة' : 'Trial Balance'}
-          </button>
-          <button
-            onClick={() => setReportTab('cost_centers')}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
-              reportTab === 'cost_centers'
-                ? 'bg-indigo-600 text-white shadow-xs'
-                : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
-            }`}
-          >
-            {isAr ? 'تقرير مراكز التكلفة' : 'Cost Centers'}
-          </button>
-          <button
-            onClick={() => setReportTab('assets')}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
-              reportTab === 'assets'
-                ? 'bg-indigo-600 text-white shadow-xs'
-                : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
-            }`}
-          >
-            {isAr ? 'الأصول' : 'Assets'}
-          </button>
-        </div>
+  const reportTabs: {
+    id: FinancialReportTabId;
+    labelAr: string;
+    labelEn: string;
+    icon: React.ElementType;
+  }[] = [
+    { id: 'gl', labelAr: 'دفتر الأستاذ العام', labelEn: 'General Ledger', icon: BookText },
+    { id: 'pnl', labelAr: 'قائمة الأرباح والخسائر', labelEn: 'Profit & Loss', icon: TrendingUp },
+    { id: 'balance_sheet', labelAr: 'قائمة المركز المالي', labelEn: 'Balance Sheet', icon: Scale },
+    { id: 'vat', labelAr: 'الإقرار الضريبي', labelEn: 'VAT Statement', icon: Receipt },
+    { id: 'trial_balance', labelAr: 'ميزان المراجعة', labelEn: 'Trial Balance', icon: FileSpreadsheet },
+    { id: 'cost_centers', labelAr: 'تقارير مراكز التكلفة', labelEn: 'Cost Centers', icon: Target },
+    { id: 'assets', labelAr: 'تقارير الأصول', labelEn: 'Asset Reports', icon: Landmark },
+    { id: 'custodies', labelAr: 'تقارير العهد', labelEn: 'Custody Reports', icon: Briefcase }
+  ];
 
-        <div className="flex flex-wrap items-center gap-3 self-start sm:self-auto">
+  return (
+    <div className="space-y-4">
+      {/* Unified Wrapping Report Selector (Zero Horizontal Scrollbar) */}
+      <div className="p-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl no-print">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {reportTabs.map(tab => {
+            const Icon = tab.icon;
+            const active = reportTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setReportTab(tab.id)}
+                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
+                  active
+                    ? 'bg-indigo-600 text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-300 bg-slate-50/70 dark:bg-slate-800/50 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5 shrink-0" />
+                <span>{isAr ? tab.labelAr : tab.labelEn}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Period Filter & Print Toolbar for Statement Reports */}
+      {reportTab !== 'gl' && (
+        <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl no-print">
           <ReportDateRangeFilter
             dateFrom={dateFrom}
             dateTo={dateTo}
@@ -263,15 +277,19 @@ export const AccountingReportsTab: React.FC = () => {
             }}
           />
           <button
+            type="button"
             onClick={() => window.print()}
-            className="flex items-center gap-1.5 py-1.5 px-3.5 rounded-lg text-xs font-semibold text-white bg-slate-800 hover:bg-slate-900 dark:bg-slate-700 dark:hover:bg-slate-600 transition-colors whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 py-1.5 px-3.5 rounded-lg text-xs font-semibold text-white bg-slate-800 hover:bg-slate-900 dark:bg-slate-700 dark:hover:bg-slate-600 transition-colors whitespace-nowrap ms-auto"
           >
             <Printer className="w-3.5 h-3.5" />
             <span>{isAr ? 'طباعة التقرير' : 'Print Report'}</span>
           </button>
         </div>
-      </div>
+      )}
 
+      {reportTab === 'gl' ? (
+        <GeneralLedgerTab initialViewMode="gl" />
+      ) : (
       <div id="printable-report" className="space-y-5">
         <AccountingChartsPanel dateFrom={dateFrom} dateTo={dateTo} />
         {/* PROFIT & LOSS */}
@@ -1304,7 +1322,487 @@ export const AccountingReportsTab: React.FC = () => {
             </div>
           );
         })()}
+
+        {/* CUSTODIES REPORT */}
+        {reportTab === 'custodies' && (() => {
+          const uniqueCustodians = Array.from(
+            new Set(periodCustodies.map(c => c.custodianName).filter(Boolean))
+          ).sort((a, b) => a.localeCompare(b));
+
+          const filteredCustodies = periodCustodies.filter(c => {
+            const kind = c.custodyKind || 'cash';
+            if (custodyKindFilter !== 'all' && kind !== custodyKindFilter) return false;
+            if (custodyStatusFilter !== 'all' && c.status !== custodyStatusFilter) return false;
+            if (custodyCustodianFilter !== 'all' && c.custodianName !== custodyCustodianFilter) return false;
+            const q = custodySearch.trim().toLowerCase();
+            if (!q) return true;
+            return (
+              c.custodyNumber.toLowerCase().includes(q) ||
+              c.title.toLowerCase().includes(q) ||
+              c.custodianName.toLowerCase().includes(q) ||
+              (c.assetName || '').toLowerCase().includes(q) ||
+              (c.assetCode || '').toLowerCase().includes(q) ||
+              (c.branchName || '').toLowerCase().includes(q) ||
+              (c.costCenterName || '').toLowerCase().includes(q) ||
+              (c.notes || '').toLowerCase().includes(q)
+            );
+          });
+
+          const cashCustodies = filteredCustodies.filter(c => (c.custodyKind || 'cash') === 'cash');
+          const assetCustodies = filteredCustodies.filter(c => (c.custodyKind || 'cash') === 'asset');
+
+          let totalCashIssued = 0;
+          let totalCashSettled = 0;
+          let totalCashReturned = 0;
+          let totalCashRemaining = 0;
+
+          cashCustodies.forEach(c => {
+            const t = computeCustodyTotals(c);
+            totalCashIssued += t.issued;
+            totalCashSettled += t.settled;
+            totalCashReturned += t.returned;
+            totalCashRemaining += t.remaining;
+          });
+
+          const settlementPercent =
+            totalCashIssued > 0 ? Math.round((totalCashSettled / totalCashIssued) * 100) : 0;
+
+          const activeAssetCustodies = assetCustodies.filter(c => c.status !== 'closed');
+          const returnedAssetCustodies = assetCustodies.filter(c => c.status === 'closed');
+          const totalAssetBookValue = activeAssetCustodies.reduce((s, c) => s + (c.assetValue || 0), 0);
+
+          const custodianSummary = Object.values(
+            filteredCustodies.reduce<
+              Record<
+                string,
+                {
+                  custodianName: string;
+                  cashCount: number;
+                  assetCount: number;
+                  activeAssetCount: number;
+                  issued: number;
+                  settled: number;
+                  returned: number;
+                  remaining: number;
+                  assetValue: number;
+                }
+              >
+            >((acc, c) => {
+              const key = c.custodianName || (isAr ? 'غير محدد' : 'Unspecified');
+              if (!acc[key]) {
+                acc[key] = {
+                  custodianName: key,
+                  cashCount: 0,
+                  assetCount: 0,
+                  activeAssetCount: 0,
+                  issued: 0,
+                  settled: 0,
+                  returned: 0,
+                  remaining: 0,
+                  assetValue: 0
+                };
+              }
+              if ((c.custodyKind || 'cash') === 'asset') {
+                acc[key].assetCount += 1;
+                if (c.status !== 'closed') {
+                  acc[key].activeAssetCount += 1;
+                  acc[key].assetValue += c.assetValue || 0;
+                }
+              } else {
+                const t = computeCustodyTotals(c);
+                acc[key].cashCount += 1;
+                acc[key].issued += t.issued;
+                acc[key].settled += t.settled;
+                acc[key].returned += t.returned;
+                acc[key].remaining += t.remaining;
+              }
+              return acc;
+            }, {})
+          ).sort((a, b) => b.remaining + b.assetValue - (a.remaining + a.assetValue));
+
+          const getStatusLabel = (status: string, isAsset: boolean) => {
+            if (status === 'closed') {
+              return isAr ? (isAsset ? 'مستردة / مغلقة' : 'مغلقة') : isAsset ? 'Returned' : 'Closed';
+            }
+            if (status === 'partially_settled') {
+              return isAr ? 'مسواة جزئياً' : 'Partially Settled';
+            }
+            return isAr ? (isAsset ? 'بعهدة المستخدم' : 'مفتوحة') : isAsset ? 'Assigned' : 'Open';
+          };
+
+          return (
+            <div className="p-6 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl space-y-5">
+              {/* Report Header */}
+              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
+                <div>
+                  <span className="text-xs font-bold text-indigo-600 dark:text-indigo-400 block">
+                    {isAr ? 'تقرير العهد المالية والعينية التفصيلي' : 'Cash & Fixed Asset Custody Report'}
+                  </span>
+                  <h3 className="text-lg font-black text-slate-900 dark:text-white mt-1">
+                    {isAr ? settings.name : settings.nameEn}
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    {isAr
+                      ? 'متابعة جميع العهد المالية المنصرفة والتسويات والمرتجعات، بالإضافة إلى عهد الأصول الثابتة المسلمة للموظفين'
+                      : 'Detailed tracking of cash custodies, settlements, returns, and fixed assets assigned to custodians'}{' '}
+                    · {periodLabel}
+                  </p>
+                </div>
+                <div className="text-end font-mono">
+                  <span className="text-xs text-slate-400 block">{isAr ? 'تاريخ التقرير' : 'Report Date'}</span>
+                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    {new Date().toISOString().split('T')[0]}
+                  </span>
+                </div>
+              </div>
+
+              {/* KPI Totals Strip */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-800">
+                  <span className="text-slate-500 block">
+                    {isAr ? 'إجمالي العهد المالية المنصرفة' : 'Total Cash Issued'}
+                  </span>
+                  <span className="text-base font-black font-mono tabular-nums text-slate-900 dark:text-white mt-1 block">
+                    {formatCurrency(totalCashIssued)}
+                  </span>
+                  <span className="text-[11px] text-slate-500 mt-0.5 block">
+                    {isAr ? `${cashCustodies.length} عهدة مالية` : `${cashCustodies.length} cash custodies`}
+                  </span>
+                </div>
+                <div className="p-3.5 rounded-xl bg-emerald-50/60 dark:bg-emerald-950/20 border border-emerald-200/70 dark:border-emerald-900/50">
+                  <span className="text-emerald-700 dark:text-emerald-400 block">
+                    {isAr ? 'المصروفات المسواة من العهد' : 'Settled Expenses'}
+                  </span>
+                  <span className="text-base font-black font-mono tabular-nums text-emerald-700 dark:text-emerald-300 mt-1 block">
+                    {formatCurrency(totalCashSettled)}
+                  </span>
+                  <span className="text-[11px] text-emerald-600/80 dark:text-emerald-400/80 mt-0.5 block">
+                    {isAr ? `نسبة التسوية ${settlementPercent}%` : `${settlementPercent}% settled`}
+                  </span>
+                </div>
+                <div className="p-3.5 rounded-xl bg-amber-50/60 dark:bg-amber-950/20 border border-amber-200/70 dark:border-amber-900/50">
+                  <span className="text-amber-700 dark:text-amber-400 block">
+                    {isAr ? 'الرصيد المفتوح المتبقي (نقدي)' : 'Open Cash Balance'}
+                  </span>
+                  <span className="text-base font-black font-mono tabular-nums text-amber-700 dark:text-amber-300 mt-1 block">
+                    {formatCurrency(totalCashRemaining)}
+                  </span>
+                  <span className="text-[11px] text-amber-700/80 dark:text-amber-400/80 mt-0.5 block">
+                    {isAr
+                      ? `مرتجع للخزنة: ${formatCurrency(totalCashReturned)}`
+                      : `Returned: ${formatCurrency(totalCashReturned)}`}
+                  </span>
+                </div>
+                <div className="p-3.5 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/70 dark:border-indigo-900/50">
+                  <span className="text-indigo-700 dark:text-indigo-300 block">
+                    {isAr ? 'عهد الأصول الثابتة (العينية)' : 'Fixed Asset Custodies'}
+                  </span>
+                  <span className="text-base font-black font-mono tabular-nums text-indigo-700 dark:text-indigo-300 mt-1 block">
+                    {isAr ? `${assetCustodies.length} عهدة أصل` : `${assetCustodies.length} assets`}
+                  </span>
+                  <span className="text-[11px] text-indigo-700/80 dark:text-indigo-300/80 mt-0.5 block">
+                    {isAr
+                      ? `${activeAssetCustodies.length} قيد الاستخدام · ${returnedAssetCustodies.length} مستردة (${formatCurrency(totalAssetBookValue)})`
+                      : `${activeAssetCustodies.length} active · ${returnedAssetCustodies.length} returned`}
+                  </span>
+                </div>
+              </div>
+
+              {/* Filter Controls (hidden on print) */}
+              <div className="flex flex-wrap items-center gap-2.5 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/70 dark:border-slate-800 no-print">
+                <div className="relative flex-1 min-w-[200px]">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={custodySearch}
+                    onChange={e => setCustodySearch(e.target.value)}
+                    placeholder={
+                      isAr
+                        ? 'بحث برقم العهدة، المسؤول، البيان، اسم الأصل أو الفرع...'
+                        : 'Search custody number, custodian, asset...'
+                    }
+                    className="w-full ps-8 pe-3 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                  />
+                </div>
+                <select
+                  value={custodyKindFilter}
+                  onChange={e => setCustodyKindFilter(e.target.value as 'all' | 'cash' | 'asset')}
+                  className="px-3 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-700 dark:text-slate-200"
+                >
+                  <option value="all">{isAr ? 'كل أنواع العهد' : 'All Types'}</option>
+                  <option value="cash">{isAr ? 'عهد مالية' : 'Cash Custodies'}</option>
+                  <option value="asset">{isAr ? 'عهد أصول ثابتة' : 'Fixed Asset Custodies'}</option>
+                </select>
+                <select
+                  value={custodyStatusFilter}
+                  onChange={e =>
+                    setCustodyStatusFilter(e.target.value as 'all' | 'open' | 'partially_settled' | 'closed')
+                  }
+                  className="px-3 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-700 dark:text-slate-200"
+                >
+                  <option value="all">{isAr ? 'كل الحالات' : 'All Statuses'}</option>
+                  <option value="open">{isAr ? 'مفتوحة / قيد الاستخدام' : 'Open / Active'}</option>
+                  <option value="partially_settled">{isAr ? 'مسواة جزئياً' : 'Partially Settled'}</option>
+                  <option value="closed">{isAr ? 'مغلقة / مستردة' : 'Closed / Returned'}</option>
+                </select>
+                <select
+                  value={custodyCustodianFilter}
+                  onChange={e => setCustodyCustodianFilter(e.target.value)}
+                  className="px-3 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-700 dark:text-slate-200"
+                >
+                  <option value="all">{isAr ? 'كل مسؤولي العهد' : 'All Custodians'}</option>
+                  {uniqueCustodians.map(name => (
+                    <option key={name} value={name}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Summary by Custodian */}
+              {custodianSummary.length > 0 && (
+                <div className="space-y-2">
+                  <h4 className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                    {isAr ? 'ملخص أرصدة وعهد كل مسؤول عهدة' : 'Summary by Custodian'}
+                  </h4>
+                  <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
+                    <table className="w-full text-xs text-start">
+                      <thead>
+                        <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 text-slate-500 dark:text-slate-400">
+                          <th className="py-2.5 px-3 text-start font-semibold">
+                            {isAr ? 'مسؤول العهدة' : 'Custodian'}
+                          </th>
+                          <th className="py-2.5 px-3 text-center font-semibold">
+                            {isAr ? 'عهد مالية' : 'Cash'}
+                          </th>
+                          <th className="py-2.5 px-3 text-center font-semibold">
+                            {isAr ? 'عهد أصول (نشطة/كل)' : 'Assets (Active/Total)'}
+                          </th>
+                          <th className="py-2.5 px-3 text-end font-semibold">
+                            {isAr ? 'المنصرف النقدي' : 'Issued'}
+                          </th>
+                          <th className="py-2.5 px-3 text-end font-semibold">
+                            {isAr ? 'المسوى' : 'Settled'}
+                          </th>
+                          <th className="py-2.5 px-3 text-end font-semibold">
+                            {isAr ? 'المرتجع للخزنة' : 'Returned'}
+                          </th>
+                          <th className="py-2.5 px-3 text-end font-semibold">
+                            {isAr ? 'المتبقي المفتوح' : 'Remaining'}
+                          </th>
+                          <th className="py-2.5 px-3 text-end font-semibold">
+                            {isAr ? 'قيمة الأصول بعهدته' : 'Active Asset Value'}
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
+                        {custodianSummary.map(row => (
+                          <tr key={row.custodianName} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                            <td className="py-2.5 px-3 font-semibold text-slate-900 dark:text-white">
+                              {row.custodianName}
+                            </td>
+                            <td className="py-2.5 px-3 text-center font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                              {row.cashCount}
+                            </td>
+                            <td className="py-2.5 px-3 text-center font-mono tabular-nums text-indigo-600 dark:text-indigo-400">
+                              {row.activeAssetCount} / {row.assetCount}
+                            </td>
+                            <td className="py-2.5 px-3 text-end font-mono tabular-nums font-semibold text-slate-900 dark:text-white">
+                              {formatCurrency(row.issued)}
+                            </td>
+                            <td className="py-2.5 px-3 text-end font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
+                              {formatCurrency(row.settled)}
+                            </td>
+                            <td className="py-2.5 px-3 text-end font-mono tabular-nums text-slate-600 dark:text-slate-400">
+                              {formatCurrency(row.returned)}
+                            </td>
+                            <td className="py-2.5 px-3 text-end font-mono tabular-nums font-bold text-amber-700 dark:text-amber-400">
+                              {formatCurrency(row.remaining)}
+                            </td>
+                            <td className="py-2.5 px-3 text-end font-mono tabular-nums font-semibold text-indigo-600 dark:text-indigo-400">
+                              {formatCurrency(row.assetValue)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {/* Detailed Custody Schedule Table */}
+              <div className="space-y-2">
+                <h4 className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                  {isAr ? 'بيان تفصيل العهد المالية والعينية' : 'Detailed Custodies Schedule'}
+                </h4>
+                <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
+                  <table className="w-full text-xs text-start">
+                    <thead>
+                      <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 text-slate-500 dark:text-slate-400">
+                        <th className="py-2.5 px-3 text-start font-semibold whitespace-nowrap">
+                          {isAr ? 'رقم العهدة' : 'No.'}
+                        </th>
+                        <th className="py-2.5 px-3 text-start font-semibold whitespace-nowrap">
+                          {isAr ? 'النوع' : 'Type'}
+                        </th>
+                        <th className="py-2.5 px-3 text-start font-semibold whitespace-nowrap">
+                          {isAr ? 'مسؤول العهدة' : 'Custodian'}
+                        </th>
+                        <th className="py-2.5 px-3 text-start font-semibold">
+                          {isAr ? 'البيان / الأصل وتفاصيله' : 'Description / Asset'}
+                        </th>
+                        <th className="py-2.5 px-3 text-start font-semibold whitespace-nowrap">
+                          {isAr ? 'تاريخ الفتح' : 'Opened'}
+                        </th>
+                        <th className="py-2.5 px-3 text-end font-semibold whitespace-nowrap">
+                          {isAr ? 'المنصرف / القيمة' : 'Issued / Value'}
+                        </th>
+                        <th className="py-2.5 px-3 text-end font-semibold whitespace-nowrap">
+                          {isAr ? 'المسوى' : 'Settled'}
+                        </th>
+                        <th className="py-2.5 px-3 text-end font-semibold whitespace-nowrap">
+                          {isAr ? 'المرتجع / الاسترداد' : 'Returned'}
+                        </th>
+                        <th className="py-2.5 px-3 text-end font-semibold whitespace-nowrap">
+                          {isAr ? 'المتبقي الفعلي' : 'Remaining'}
+                        </th>
+                        <th className="py-2.5 px-3 text-start font-semibold whitespace-nowrap">
+                          {isAr ? 'الحالة' : 'Status'}
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
+                      {filteredCustodies.length === 0 ? (
+                        <tr>
+                          <td colSpan={10} className="py-10 text-center text-slate-400">
+                            {isAr ? 'لا توجد عهد مسجلة مطابقة للعرض' : 'No matching custodies found'}
+                          </td>
+                        </tr>
+                      ) : (
+                        filteredCustodies.map(c => {
+                          const isAsset = (c.custodyKind || 'cash') === 'asset';
+                          const totals = computeCustodyTotals(c);
+                          const detailsLine = [
+                            isAsset && c.assetCode ? `${c.assetCode} - ${c.assetName || ''}` : '',
+                            c.branchName ? `${isAr ? 'الفرع' : 'Branch'}: ${c.branchName}` : '',
+                            c.costCenterName ? `${isAr ? 'مركز التكلفة' : 'CC'}: ${c.costCenterName}` : '',
+                            !isAsset && c.transactions?.length
+                              ? `${c.transactions.filter(t => t.status === 'confirmed').length} ${isAr ? 'حركة مؤكدة' : 'txns'}`
+                              : ''
+                          ].filter(Boolean);
+
+                          return (
+                            <tr key={c.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40 align-top">
+                              <td className="py-3 px-3 font-mono font-bold text-indigo-600 dark:text-indigo-400 whitespace-nowrap">
+                                {c.custodyNumber}
+                              </td>
+                              <td className="py-3 px-3 whitespace-nowrap">
+                                <span
+                                  className={`font-semibold ${
+                                    isAsset
+                                      ? 'text-indigo-700 dark:text-indigo-400'
+                                      : 'text-emerald-700 dark:text-emerald-400'
+                                  }`}
+                                >
+                                  {isAsset ? (isAr ? 'أصل ثابت' : 'Asset') : isAr ? 'عهدة مالية' : 'Cash'}
+                                </span>
+                              </td>
+                              <td className="py-3 px-3 font-semibold text-slate-800 dark:text-slate-200 whitespace-nowrap">
+                                {c.custodianName}
+                              </td>
+                              <td className="py-3 px-3 min-w-[220px]">
+                                <div className="font-bold text-slate-900 dark:text-white">{c.title}</div>
+                                {detailsLine.length > 0 && (
+                                  <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 flex flex-wrap items-center gap-x-1.5">
+                                    {detailsLine.map((item, idx) => (
+                                      <React.Fragment key={idx}>
+                                        {idx > 0 && <span aria-hidden="true">·</span>}
+                                        <span>{item}</span>
+                                      </React.Fragment>
+                                    ))}
+                                  </div>
+                                )}
+                                {c.notes && (
+                                  <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-1">{c.notes}</p>
+                                )}
+                              </td>
+                              <td className="py-3 px-3 font-mono tabular-nums text-slate-600 dark:text-slate-400 whitespace-nowrap">
+                                {c.openedDate}
+                              </td>
+                              <td className="py-3 px-3 text-end font-mono tabular-nums font-semibold text-slate-900 dark:text-white whitespace-nowrap">
+                                {formatCurrency(isAsset ? c.assetValue || 0 : totals.issued)}
+                              </td>
+                              <td className="py-3 px-3 text-end font-mono tabular-nums text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
+                                {isAsset ? '—' : formatCurrency(totals.settled)}
+                              </td>
+                              <td className="py-3 px-3 text-end font-mono tabular-nums text-slate-600 dark:text-slate-400 whitespace-nowrap">
+                                {isAsset ? c.returnedDate || '—' : formatCurrency(totals.returned)}
+                              </td>
+                              <td className="py-3 px-3 text-end font-mono tabular-nums font-bold text-amber-700 dark:text-amber-400 whitespace-nowrap">
+                                {isAsset
+                                  ? c.status === 'closed'
+                                    ? isAr
+                                      ? 'مسترد'
+                                      : 'Returned'
+                                    : formatCurrency(c.assetValue || 0)
+                                  : formatCurrency(totals.remaining)}
+                              </td>
+                              <td className="py-3 px-3 whitespace-nowrap">
+                                <span
+                                  className={`font-semibold ${
+                                    c.status === 'closed'
+                                      ? 'text-slate-500 dark:text-slate-400'
+                                      : c.status === 'partially_settled'
+                                      ? 'text-amber-700 dark:text-amber-400'
+                                      : 'text-emerald-700 dark:text-emerald-400'
+                                  }`}
+                                >
+                                  {getStatusLabel(c.status, isAsset)}
+                                </span>
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                    {filteredCustodies.length > 0 && (
+                      <tfoot>
+                        <tr className="border-t-2 border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 font-bold">
+                          <td colSpan={5} className="py-3 px-3 text-slate-900 dark:text-white">
+                            {isAr
+                              ? `إجمالي العهد المالية (${cashCustodies.length} مالية + ${assetCustodies.length} أصل)`
+                              : `Grand Total (${cashCustodies.length} cash + ${assetCustodies.length} asset)`}
+                          </td>
+                          <td className="py-3 px-3 text-end font-mono tabular-nums text-slate-900 dark:text-white whitespace-nowrap">
+                            {formatCurrency(totalCashIssued)}
+                          </td>
+                          <td className="py-3 px-3 text-end font-mono tabular-nums text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
+                            {formatCurrency(totalCashSettled)}
+                          </td>
+                          <td className="py-3 px-3 text-end font-mono tabular-nums text-slate-600 dark:text-slate-400 whitespace-nowrap">
+                            {formatCurrency(totalCashReturned)}
+                          </td>
+                          <td className="py-3 px-3 text-end font-mono tabular-nums text-amber-700 dark:text-amber-400 whitespace-nowrap">
+                            {formatCurrency(totalCashRemaining)}
+                          </td>
+                          <td className="py-3 px-3 text-start text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 whitespace-nowrap">
+                            {activeAssetCustodies.length > 0
+                              ? isAr
+                                ? `+ أصول نشطة ${formatCurrency(totalAssetBookValue)}`
+                                : `+ Active Assets ${formatCurrency(totalAssetBookValue)}`
+                              : ''}
+                          </td>
+                        </tr>
+                      </tfoot>
+                    )}
+                  </table>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
       </div>
+      )}
       <CustomReportsSection location="accounting" />
     </div>
   );

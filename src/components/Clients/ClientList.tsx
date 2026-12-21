@@ -2,39 +2,25 @@ import React, { useMemo, useState } from 'react';
 import { useErp } from '../../context/ErpContext';
 import { Client } from '../../types/erp';
 import {
-  Users,
   Plus,
   Search,
   Phone,
   Mail,
-  Building,
   MapPin,
-  Trash2,
-  Eye,
-  FileText,
   Printer,
   X,
   LayoutGrid,
   List,
-  AlertCircle,
-  CheckCircle2
+  AlertCircle
 } from 'lucide-react';
 import { SelectionExportBar } from '../Common/SelectionExportBar';
-import { SelectOrAdd } from '../Common/SelectOrAdd';
 import { SendActionMenu } from '../Common/SendActionMenu';
-import {
-  CustomFieldsSection,
-  buildCustomFieldInitialValues,
-  validateRequiredCustomFields
-} from '../Common/CustomFieldsSection';
+import { ClientRecordModal } from './ClientRecordModal';
 import { exportToExcel, triggerPdfExport, getExportRecords } from '../../utils/exportUtils';
 
 export const ClientList: React.FC = () => {
   const {
     clients,
-    clientGroups,
-    addClient,
-    updateClient,
     deleteClient,
     invoices,
     posInvoices,
@@ -43,48 +29,26 @@ export const ClientList: React.FC = () => {
     setPreviewInvoice,
     formatCurrency,
     settings,
+    systemSettings,
     getDocTypeConfig,
-    evaluateBuildRules,
-    isModuleEnabledForCompany,
     language
   } = useErp();
 
   const isAr = language === 'ar';
   const [searchTerm, setSearchTerm] = useState('');
   const [filterDue, setFilterDue] = useState<'all' | 'due' | 'clear'>('all');
-  const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards');
+  const [viewMode, setViewMode] = useState<'cards' | 'table'>(
+    systemSettings?.defaultListView === 'table' ? 'table' : 'cards'
+  );
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
   // Modal states
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [editingClient, setEditingClient] = useState<Client | null>(null);
   const [selectedClientProfile, setSelectedClientProfile] = useState<Client | null>(null);
-  const [confirmDeleteClient, setConfirmDeleteClient] = useState(false);
-
-  // Form states
-  const [name, setName] = useState('');
-  const [clientType, setClientType] = useState<'company' | 'individual'>('company');
-  const [groupId, setGroupId] = useState('');
-  const [email, setEmail] = useState('');
-  const [phone, setPhone] = useState('');
-  const [city, setCity] = useState('');
-  const [address, setAddress] = useState('');
-  const [taxNumber, setTaxNumber] = useState('');
-  const [crn, setCrn] = useState('');
-  const [buildingNo, setBuildingNo] = useState('');
-  const [streetName, setStreetName] = useState('');
-  const [district, setDistrict] = useState('');
-  const [postalCode, setPostalCode] = useState('');
-  const [additionalNo, setAdditionalNo] = useState('');
-  const [countryCode, setCountryCode] = useState('SA');
-  const [showNationalAddr, setShowNationalAddr] = useState(false);
-  const [notes, setNotes] = useState('');
-  const [customFields, setCustomFields] = useState<Record<string, string | number | boolean>>({});
-  const [formError, setFormError] = useState('');
-  const [clientSaveNotice, setClientSaveNotice] = useState('');
+  const [deleteBlockedNotice, setDeleteBlockedNotice] = useState('');
 
   const clientDocCfg = getDocTypeConfig('client');
-  const stdOv = (key: string) => clientDocCfg.standardOverrides?.[key] || {};
   const listCustomFields = clientDocCfg.customFields.filter(f => f.showInList);
 
   const selectedClientStatement = useMemo(() => {
@@ -347,154 +311,14 @@ export const ClientList: React.FC = () => {
 
   const openAddModal = () => {
     setEditingClient(null);
-    setConfirmDeleteClient(false);
-    setFormError('');
-    setClientSaveNotice('');
-    setName('');
-    setClientType('company');
-    setGroupId(clientGroups[0]?.id || '');
-    setEmail('');
-    setPhone('');
-    setCity('');
-    setAddress('');
-    setTaxNumber('');
-    setCrn('');
-    setBuildingNo('');
-    setStreetName('');
-    setDistrict('');
-    setPostalCode('');
-    setAdditionalNo('');
-    setCountryCode('SA');
-    setShowNationalAddr(false);
-    setNotes('');
-    setCustomFields(buildCustomFieldInitialValues(clientDocCfg.customFields));
+    setDeleteBlockedNotice('');
     setIsAddModalOpen(true);
   };
 
   const openEditModal = (client: Client) => {
     setEditingClient(client);
-    setConfirmDeleteClient(false);
-    setFormError('');
-    setClientSaveNotice('');
-    setName(client.name || client.companyName);
-    setClientType(client.clientType || (client.companyName ? 'company' : 'individual'));
-    setGroupId(client.groupId || '');
-    setEmail(client.email);
-    setPhone(client.phone);
-    setCity(client.city);
-    setAddress(client.address);
-    setTaxNumber(client.taxNumber);
-    setCrn(client.crn || '');
-    setBuildingNo(client.buildingNo || '');
-    setStreetName(client.streetName || '');
-    setDistrict(client.district || '');
-    setPostalCode(client.postalCode || '');
-    setAdditionalNo(client.additionalNo || '');
-    setCountryCode(client.countryCode || 'SA');
-    setShowNationalAddr(
-      Boolean(client.crn || client.buildingNo || client.streetName || client.district || client.postalCode)
-    );
-    setNotes(client.notes || '');
-    setCustomFields(buildCustomFieldInitialValues(clientDocCfg.customFields, client.customFields));
+    setDeleteBlockedNotice('');
     setIsAddModalOpen(true);
-  };
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    setFormError('');
-    setClientSaveNotice('');
-    if (!name.trim()) return;
-    if (stdOv('taxNumber').required && !stdOv('taxNumber').hidden && !taxNumber.trim()) {
-      setFormError(isAr ? 'الرقم الضريبي للعميل إلزامي حسب تخصيص Build.' : 'Customer VAT number is required per Build customization.');
-      return;
-    }
-    if (stdOv('address').required && !stdOv('address').hidden && !address.trim()) {
-      setFormError(isAr ? 'عنوان العميل إلزامي حسب تخصيص Build.' : 'Customer address is required per Build customization.');
-      return;
-    }
-    const cfErr = validateRequiredCustomFields(clientDocCfg.customFields, customFields, isAr);
-    if (cfErr) {
-      setFormError(cfErr);
-      return;
-    }
-
-    const defCreditRaw = stdOv('creditLimit').defaultValue;
-    const defCreditLimit =
-      defCreditRaw !== undefined && defCreditRaw !== '' && Number.isFinite(Number(defCreditRaw))
-        ? Math.max(0, Number(defCreditRaw))
-        : 50000;
-    const defPaymentTerms = String(stdOv('paymentTerms').defaultValue || '') || '30 Days Net';
-
-    const ruleRes = evaluateBuildRules('before_save', 'client', {
-      name: name.trim(),
-      phone,
-      email,
-      city,
-      address,
-      taxNumber,
-      notes,
-      creditLimit: editingClient ? editingClient.creditLimit : defCreditLimit,
-      paymentTerms: editingClient ? editingClient.paymentTerms : defPaymentTerms,
-      customFields
-    });
-    if (ruleRes.blockedError) {
-      setFormError(ruleRes.blockedError);
-      return;
-    }
-
-    const patched = ruleRes.patchedFields || {};
-    const finalNotesBase = patched.notes !== undefined ? String(patched.notes) : notes;
-    const finalNotes = ruleRes.appendedNote ? [finalNotesBase, ruleRes.appendedNote].filter(Boolean).join('\n') : finalNotesBase;
-    const stdKeys = new Set(['notes', 'taxNumber', 'address', 'creditLimit', 'paymentTerms']);
-    const cfPatches: Record<string, string | number | boolean> = {};
-    Object.entries(patched).forEach(([k, v]) => {
-      if (!stdKeys.has(k)) cfPatches[k] = v;
-    });
-    const mergedCf = { ...customFields, ...cfPatches };
-
-    const pickedGroup = clientGroups.find(g => g.id === groupId);
-    const resolvedGroupName = pickedGroup ? (isAr ? pickedGroup.nameAr : pickedGroup.nameEn || pickedGroup.nameAr) : undefined;
-    const trimmedName = name.trim();
-
-    const updatedPayload = {
-      name: trimmedName,
-      companyName: clientType === 'company' ? trimmedName : '',
-      clientType,
-      groupId: pickedGroup?.id || undefined,
-      groupName: resolvedGroupName,
-      email,
-      phone,
-      city,
-      address: patched.address !== undefined ? String(patched.address) : address,
-      taxNumber: patched.taxNumber !== undefined ? String(patched.taxNumber) : taxNumber,
-      crn: crn.trim() || undefined,
-      buildingNo: buildingNo.trim() || undefined,
-      streetName: streetName.trim() || undefined,
-      district: district.trim() || undefined,
-      postalCode: postalCode.trim() || undefined,
-      additionalNo: additionalNo.trim() || undefined,
-      countryCode: (countryCode.trim() || 'SA').toUpperCase(),
-      notes: finalNotes,
-      customFields: Object.keys(mergedCf).length > 0 ? mergedCf : undefined
-    };
-
-    if (editingClient) {
-      updateClient(editingClient.id, updatedPayload);
-      setEditingClient({ ...editingClient, ...updatedPayload });
-    } else {
-      const created = addClient({
-        ...updatedPayload,
-        creditLimit: patched.creditLimit !== undefined ? Number(patched.creditLimit) : defCreditLimit,
-        paymentTerms: patched.paymentTerms !== undefined ? String(patched.paymentTerms) : defPaymentTerms
-      });
-      setEditingClient(created);
-    }
-    setClientSaveNotice(
-      isAr
-        ? 'تم حفظ بيانات العميل بنجاح — يمكنك متابعة التعديل أو الإغلاق.'
-        : 'Client saved successfully — continue editing or close when ready.'
-    );
-    setTimeout(() => setClientSaveNotice(''), 3500);
   };
 
   const filteredClients = clients.filter(c => {
@@ -592,12 +416,35 @@ export const ClientList: React.FC = () => {
   const handleDeleteSelected = () => {
     const idsToDelete = filteredClients.filter(c => selectedIds.has(c.id)).map(c => c.id);
     if (idsToDelete.length === 0) return;
-    idsToDelete.forEach(id => deleteClient(id));
-    setSelectedIds(prev => {
-      const next = new Set(prev);
-      idsToDelete.forEach(id => next.delete(id));
-      return next;
+    const deletedIds: string[] = [];
+    const blockedMsgs: string[] = [];
+    idsToDelete.forEach(id => {
+      const res = deleteClient(id);
+      if (res.ok) {
+        deletedIds.push(id);
+      } else {
+        blockedMsgs.push(isAr ? res.messageAr || '' : res.messageEn || '');
+      }
     });
+    if (deletedIds.length > 0) {
+      setSelectedIds(prev => {
+        const next = new Set(prev);
+        deletedIds.forEach(id => next.delete(id));
+        return next;
+      });
+    }
+    if (blockedMsgs.length > 0) {
+      setDeleteBlockedNotice(
+        blockedMsgs.filter(Boolean).slice(0, 3).join(' | ') +
+          (blockedMsgs.length > 3
+            ? isAr
+              ? ` ... (+${blockedMsgs.length - 3} آخرين)`
+              : ` ... (+${blockedMsgs.length - 3} more)`
+            : '')
+      );
+    } else {
+      setDeleteBlockedNotice('');
+    }
   };
 
   return (
@@ -697,6 +544,22 @@ export const ClientList: React.FC = () => {
         onDeleteSelected={handleDeleteSelected}
         isAr={isAr}
       />
+
+      {deleteBlockedNotice && (
+        <div className="flex items-center justify-between gap-2 p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-300">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{deleteBlockedNotice}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setDeleteBlockedNotice('')}
+            className="p-1 rounded hover:bg-rose-100 dark:hover:bg-rose-900/50"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {viewMode === 'cards' ? (
         /* Clients Grid */
@@ -928,350 +791,20 @@ export const ClientList: React.FC = () => {
       )}
 
       {/* Add / Edit Client Modal */}
-      {isAddModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
-          <div className="relative w-full max-w-3xl bg-white dark:bg-slate-900 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-800 p-6">
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-slate-100 dark:border-slate-800">
-              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                {editingClient ? (isAr ? 'تعديل بيانات العميل' : 'Edit Client') : (isAr ? 'إضافة عميل جديد' : 'New Client')}
-              </h3>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {editingClient && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const target = editingClient;
-                        setIsAddModalOpen(false);
-                        setSelectedClientProfile(target);
-                      }}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-100 rounded-lg transition-colors"
-                    >
-                      <Eye className="w-3.5 h-3.5" />
-                      <span>{isAr ? 'كشف الحساب' : 'Statement'}</span>
-                    </button>
-                    {confirmDeleteClient ? (
-                      <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/50 border border-rose-300 dark:border-rose-800">
-                        <span className="text-[11px] font-semibold text-rose-700 dark:text-rose-300">
-                          {isAr ? 'تأكيد الحذف؟' : 'Confirm?'}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            deleteClient(editingClient.id);
-                            setConfirmDeleteClient(false);
-                            setIsAddModalOpen(false);
-                          }}
-                          className="px-2 py-0.5 rounded bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-semibold"
-                        >
-                          {isAr ? 'نعم' : 'Yes'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteClient(false)}
-                          className="px-2 py-0.5 rounded text-slate-600 dark:text-slate-300 text-[11px]"
-                        >
-                          {isAr ? 'إلغاء' : 'Cancel'}
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteClient(true)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg transition-colors"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        <span>{isAr ? 'حذف' : 'Delete'}</span>
-                      </button>
-                    )}
-                  </>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setIsAddModalOpen(false)}
-                  className="p-1 rounded text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-
-            <form onSubmit={handleSubmit} className="mt-4 space-y-3.5 max-h-[78vh] overflow-y-auto">
-              {formError && (
-                <div className="flex items-center gap-2 p-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-300">
-                  <AlertCircle className="w-4 h-4 shrink-0" />
-                  <span>{formError}</span>
-                </div>
-              )}
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  {isAr ? 'اسم العميل *' : 'Client Name *'}
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={name}
-                  onChange={e => setName(e.target.value)}
-                  placeholder={isAr ? 'أدخل اسم العميل مباشرة...' : 'Enter client name...'}
-                  className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
-                />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    {isAr ? 'نوع العميل' : 'Client Type'}
-                  </label>
-                  <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
-                    <button
-                      type="button"
-                      onClick={() => setClientType('company')}
-                      className={`py-1.5 text-xs font-semibold rounded-md transition-colors ${
-                        clientType === 'company'
-                          ? 'bg-white dark:bg-slate-700 text-indigo-600 dark:text-indigo-300 shadow-xs'
-                          : 'text-slate-500 dark:text-slate-400'
-                      }`}
-                    >
-                      {isAr ? 'شركة / مؤسسة' : 'Company'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setClientType('individual')}
-                      className={`py-1.5 text-xs font-semibold rounded-md transition-colors ${
-                        clientType === 'individual'
-                          ? 'bg-white dark:bg-slate-700 text-indigo-600 dark:text-indigo-300 shadow-xs'
-                          : 'text-slate-500 dark:text-slate-400'
-                      }`}
-                    >
-                      {isAr ? 'فرد' : 'Individual'}
-                    </button>
-                  </div>
-                </div>
-                <div>
-                  <SelectOrAdd
-                    entityType="client_group"
-                    label={isAr ? 'مجموعة العملاء' : 'Client Group'}
-                    value={groupId}
-                    onChange={val => setGroupId(val)}
-                    options={clientGroups.map(g => ({
-                      value: g.id,
-                      label: isAr ? g.nameAr : g.nameEn || g.nameAr
-                    }))}
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    {isAr ? 'رقم الهاتف' : 'Phone'}
-                  </label>
-                  <input
-                    type="text"
-                    value={phone}
-                    onChange={e => setPhone(e.target.value)}
-                    placeholder="+966 5X XXX XXXX"
-                    className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    {isAr ? 'البريد الإلكتروني' : 'Email'}
-                  </label>
-                  <input
-                    type="email"
-                    value={email}
-                    onChange={e => setEmail(e.target.value)}
-                    className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    {isAr ? 'المدينة' : 'City'}
-                  </label>
-                  <input
-                    type="text"
-                    value={city}
-                    onChange={e => setCity(e.target.value)}
-                    placeholder={isAr ? 'الرياض، جدة، ...' : 'City'}
-                    className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
-                  />
-                </div>
-                {!stdOv('taxNumber').hidden && (
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                      {(isAr ? stdOv('taxNumber').labelAr : stdOv('taxNumber').labelEn) ||
-                        (isAr ? 'الرقم الضريبي' : 'Tax / VAT #')}
-                      {stdOv('taxNumber').required && <span className="text-rose-500 ms-1">*</span>}
-                    </label>
-                    <input
-                      type="text"
-                      required={Boolean(stdOv('taxNumber').required)}
-                      value={taxNumber}
-                      onChange={e => setTaxNumber(e.target.value)}
-                      placeholder="300XXXXXXXXXXX"
-                      className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white font-mono"
-                    />
-                  </div>
-                )}
-              </div>
-
-              {!stdOv('address').hidden && (
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    {(isAr ? stdOv('address').labelAr : stdOv('address').labelEn) ||
-                      (isAr ? 'العنوان التفصيلي' : 'Address')}
-                    {stdOv('address').required && <span className="text-rose-500 ms-1">*</span>}
-                  </label>
-                  <input
-                    type="text"
-                    required={Boolean(stdOv('address').required)}
-                    value={address}
-                    onChange={e => setAddress(e.target.value)}
-                    className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
-                  />
-                </div>
-              )}
-
-              {/* Collapsible ZATCA B2B Saudi National Address (only when ZATCA is installed) */}
-              {isModuleEnabledForCompany('zatca') && (
-              <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 overflow-hidden">
-                <button
-                  type="button"
-                  onClick={() => setShowNationalAddr(v => !v)}
-                  className="w-full px-3.5 py-2.5 flex items-center justify-between text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100/70 dark:hover:bg-slate-800"
-                >
-                  <span className="flex items-center gap-2">
-                    <MapPin className="w-3.5 h-3.5 text-emerald-600" />
-                    <span>{isAr ? 'العنوان الوطني (ZATCA B2B)' : 'ZATCA National Address (B2B)'}</span>
-                  </span>
-                  <span className="text-[11px] text-slate-500">{showNationalAddr ? (isAr ? 'إخفاء' : 'Hide') : (isAr ? 'توسيع' : 'Expand')}</span>
-                </button>
-                {showNationalAddr && (
-                  <div className="p-3.5 pt-1 border-t border-slate-200 dark:border-slate-700 grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                    <div>
-                      <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
-                        {isAr ? 'السجل التجاري (CRN)' : 'CR Number'}
-                      </label>
-                      <input
-                        type="text"
-                        value={crn}
-                        onChange={e => setCrn(e.target.value)}
-                        placeholder="1010XXXXXX"
-                        className="w-full px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg font-mono text-slate-900 dark:text-white"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
-                        {isAr ? 'رقم المبنى (4 أرقام)' : 'Building No'}
-                      </label>
-                      <input
-                        type="text"
-                        value={buildingNo}
-                        onChange={e => setBuildingNo(e.target.value)}
-                        placeholder="2322"
-                        className="w-full px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg font-mono text-slate-900 dark:text-white"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
-                        {isAr ? 'الرمز البريدي (5 أرقام)' : 'Postal Code'}
-                      </label>
-                      <input
-                        type="text"
-                        value={postalCode}
-                        onChange={e => setPostalCode(e.target.value)}
-                        placeholder="12271"
-                        className="w-full px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg font-mono text-slate-900 dark:text-white"
-                      />
-                    </div>
-                    <div className="col-span-2 sm:col-span-1">
-                      <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
-                        {isAr ? 'اسم الشارع' : 'Street Name'}
-                      </label>
-                      <input
-                        type="text"
-                        value={streetName}
-                        onChange={e => setStreetName(e.target.value)}
-                        className="w-full px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
-                        {isAr ? 'الحي' : 'District'}
-                      </label>
-                      <input
-                        type="text"
-                        value={district}
-                        onChange={e => setDistrict(e.target.value)}
-                        className="w-full px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
-                        {isAr ? 'الرقم الإضافي / الدولة' : 'Add. No / Country'}
-                      </label>
-                      <div className="flex gap-1.5">
-                        <input
-                          type="text"
-                          value={additionalNo}
-                          onChange={e => setAdditionalNo(e.target.value)}
-                          placeholder="4567"
-                          className="w-full px-2 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg font-mono text-slate-900 dark:text-white"
-                        />
-                        <input
-                          type="text"
-                          maxLength={2}
-                          value={countryCode}
-                          onChange={e => setCountryCode(e.target.value.toUpperCase())}
-                          placeholder="SA"
-                          className="w-12 px-1.5 py-1.5 text-center text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg font-mono uppercase text-slate-900 dark:text-white"
-                        />
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-              )}
-
-              <CustomFieldsSection
-                fields={clientDocCfg.customFields}
-                values={customFields}
-                onChange={setCustomFields}
-                isAr={isAr}
-              />
-
-              {clientSaveNotice && (
-                <div className="flex items-center gap-2 p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
-                  <CheckCircle2 className="w-4 h-4 shrink-0" />
-                  <span>{clientSaveNotice}</span>
-                </div>
-              )}
-
-              <div className="flex flex-wrap items-center justify-end gap-2.5 pt-3 border-t border-slate-100 dark:border-slate-800">
-                <div className="flex items-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => setIsAddModalOpen(false)}
-                    className="px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg"
-                  >
-                    {isAr ? 'إلغاء' : 'Cancel'}
-                  </button>
-                  <button
-                    type="submit"
-                    className="px-4 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg shadow-xs"
-                  >
-                    {isAr ? 'حفظ' : 'Save'}
-                  </button>
-                </div>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      <ClientRecordModal
+        isOpen={isAddModalOpen}
+        client={editingClient}
+        onClose={() => setIsAddModalOpen(false)}
+        onSaved={saved => setEditingClient(saved)}
+        onDeleted={deletedId => {
+          setSelectedIds(prev => {
+            const next = new Set(prev);
+            next.delete(deletedId);
+            return next;
+          });
+        }}
+        onOpenStatement={c => setSelectedClientProfile(c)}
+      />
 
       {/* Client Profile & Statement Modal */}
       {selectedClientProfile && selectedClientStatement && (

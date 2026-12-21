@@ -77,6 +77,7 @@ export const STORAGE_KEYS = {
   PAYMENT_METHODS: 'erp_click_payment_methods',
   PAYMENTS: 'erp_click_payments',
   EXPENSES: 'erp_click_expenses',
+  CUSTODIES: 'erp_click_custodies',
   FIXED_ASSETS: 'erp_click_fixed_assets',
   ASSET_CATEGORIES: 'erp_click_asset_categories',
   PROJECTS: 'erp_click_projects',

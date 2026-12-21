@@ -94,11 +94,24 @@ export interface GeneralLedgerRow {
   runningBalance: number;
 }
 
-export const GeneralLedgerTab: React.FC = () => {
+interface GeneralLedgerTabProps {
+  initialViewMode?: LedgerViewMode;
+  initialPartyId?: string;
+  initialAccountId?: string;
+  modalMode?: boolean;
+}
+
+export const GeneralLedgerTab: React.FC<GeneralLedgerTabProps> = ({
+  initialViewMode,
+  initialPartyId,
+  initialAccountId,
+  modalMode = false
+}) => {
   const {
     chartOfAccounts,
     journalEntries,
     paymentEntries,
+    custodies,
     invoices,
     purchaseInvoices,
     posInvoices,
@@ -116,23 +129,70 @@ export const GeneralLedgerTab: React.FC = () => {
     formatCurrency,
     getExpenseCategoryLabel,
     setAccountingSubTab,
+    openInvoiceModal,
+    openPurchaseInvoiceModal,
+    openPaymentVoucher,
     language
   } = useErp();
+
+  const handleOpenReferencedDocument = (docType: string | undefined, refNo: string, sourceId?: string) => {
+    if (!refNo) return false;
+    if (docType === 'sales_invoice' || docType === 'invoice' || docType === 'return') {
+      const matched = invoices.find(inv => (sourceId && inv.id === sourceId) || inv.number === refNo);
+      if (matched) {
+        openInvoiceModal(matched.type, matched);
+        return true;
+      }
+    }
+    if (docType === 'purchase_invoice' || docType === 'bill' || docType === 'bill_return') {
+      const matched = purchaseInvoices.find(b => (sourceId && b.id === sourceId) || b.billNumber === refNo);
+      if (matched) {
+        openPurchaseInvoiceModal(matched);
+        return true;
+      }
+    }
+    if (docType === 'payment') {
+      const matched = paymentEntries.find(p => (sourceId && p.id === sourceId) || p.paymentNumber === refNo);
+      if (matched) {
+        openPaymentVoucher(matched);
+        return true;
+      }
+    }
+    return false;
+  };
 
   const isAr = language === 'ar';
 
   // Top Ledger / Party Statement Mode
-  const [ledgerViewMode, setLedgerViewMode] = useState<LedgerViewMode>('gl');
-  const [selectedClientId, setSelectedClientId] = useState<string>('');
-  const [selectedSupplierId, setSelectedSupplierId] = useState<string>('');
-  const [selectedEmployeeId, setSelectedEmployeeId] = useState<string>('');
+  const [ledgerViewMode, setLedgerViewMode] = useState<LedgerViewMode>(initialViewMode || 'gl');
+  const [selectedClientId, setSelectedClientId] = useState<string>(
+    initialViewMode === 'client' && initialPartyId ? initialPartyId : ''
+  );
+  const [selectedSupplierId, setSelectedSupplierId] = useState<string>(
+    initialViewMode === 'supplier' && initialPartyId ? initialPartyId : ''
+  );
+  const [selectedEmployeeId, setSelectedEmployeeId] = useState<string>(
+    initialViewMode === 'employee' && initialPartyId ? initialPartyId : ''
+  );
+
+  React.useEffect(() => {
+    if (initialViewMode) setLedgerViewMode(initialViewMode);
+    if (initialPartyId) {
+      if (initialViewMode === 'client') setSelectedClientId(initialPartyId);
+      else if (initialViewMode === 'supplier') setSelectedSupplierId(initialPartyId);
+      else if (initialViewMode === 'employee') setSelectedEmployeeId(initialPartyId);
+    }
+    if (initialAccountId) {
+      setAccountFilter(initialAccountId);
+    }
+  }, [initialViewMode, initialPartyId, initialAccountId]);
   const [statementDisplayMode, setStatementDisplayMode] = useState<StatementDisplayMode>('summary');
   const [statementSearch, setStatementSearch] = useState('');
   const [inspectedStatementRow, setInspectedStatementRow] = useState<PartyStatementRow | null>(null);
   const [isPrintStatementOpen, setIsPrintStatementOpen] = useState(false);
 
   // Filters (ERPNext General Ledger style)
-  const [accountFilter, setAccountFilter] = useState<string>('all');
+  const [accountFilter, setAccountFilter] = useState<string>(initialAccountId || 'all');
   const [costCenterFilter, setCostCenterFilter] = useState<string>('all');
   const [branchFilter, setBranchFilter] = useState<string>('all');
   const [voucherTypeFilter, setVoucherTypeFilter] = useState<'all' | VoucherCategory>('all');
@@ -281,6 +341,72 @@ export const GeneralLedgerTab: React.FC = () => {
           'Asset'
         );
 
+        if (pay.type === 'transfer') {
+          const targetCashOrBank = resolveAccountInfo(
+            pay.targetBankOrCashAccountId,
+            cashOrBank.code === '1110' ? '1120' : '1110',
+            'الحساب البنكي',
+            'Bank Account',
+            'Asset'
+          );
+          const transferRemarks =
+            pay.remarks ||
+            `${isAr ? 'نقل داخلي من' : 'Internal transfer from'} ${cashOrBank.name} ${isAr ? 'إلى' : 'to'} ${targetCashOrBank.name}`;
+
+          // Leg 1: Debit target account
+          entries.push({
+            id: `gl-pay-${pay.id}-1`,
+            postingDate: pay.date,
+            accountId: targetCashOrBank.id,
+            accountCode: targetCashOrBank.code,
+            accountName: targetCashOrBank.name,
+            accountRootType: targetCashOrBank.rootType,
+            debit: amt,
+            credit: 0,
+            balanceDelta: amt,
+            voucherType: 'payment',
+            voucherTypeLabelAr: 'نقل داخلي',
+            voucherTypeLabelEn: 'Internal Transfer',
+            voucherNo: pay.paymentNumber,
+            sourceId: pay.id,
+            againstAccount: `${cashOrBank.code} ${cashOrBank.name}`,
+            partyType: isAr ? 'تحويل داخلي' : 'Transfer',
+            partyName: pay.partyName,
+            costCenterId: pay.costCenterId,
+            costCenterName: pay.costCenterName,
+            branchId: pay.branchId,
+            branchName: pay.branchName,
+            remarks: transferRemarks
+          });
+
+          // Leg 2: Credit source account
+          entries.push({
+            id: `gl-pay-${pay.id}-2`,
+            postingDate: pay.date,
+            accountId: cashOrBank.id,
+            accountCode: cashOrBank.code,
+            accountName: cashOrBank.name,
+            accountRootType: cashOrBank.rootType,
+            debit: 0,
+            credit: amt,
+            balanceDelta: -amt,
+            voucherType: 'payment',
+            voucherTypeLabelAr: 'نقل داخلي',
+            voucherTypeLabelEn: 'Internal Transfer',
+            voucherNo: pay.paymentNumber,
+            sourceId: pay.id,
+            againstAccount: `${targetCashOrBank.code} ${targetCashOrBank.name}`,
+            partyType: isAr ? 'تحويل داخلي' : 'Transfer',
+            partyName: pay.partyName,
+            costCenterId: pay.costCenterId,
+            costCenterName: pay.costCenterName,
+            branchId: pay.branchId,
+            branchName: pay.branchName,
+            remarks: transferRemarks
+          });
+          return;
+        }
+
         const counterAcc =
           pay.partyType === 'client'
             ? resolveAccountInfo(undefined, '1130', 'ذمم العملاء', 'Accounts Receivable', 'Asset')
@@ -360,6 +486,212 @@ export const GeneralLedgerTab: React.FC = () => {
           remarks
         });
       });
+
+    // 2B. Confirmed Petty Cash / Custody Transactions (العهد النقدية فقط)
+    custodies
+      .filter(c => (c.custodyKind || 'cash') !== 'asset')
+      .forEach(custody => {
+      const custodyAcc = resolveAccountInfo(
+        custody.custodyAccountId,
+        '1160',
+        'العهد النقدية وسلف الموظفين',
+        'Petty Cash & Custodies',
+        'Asset'
+      );
+      (custody.transactions || [])
+        .filter(tx => tx.status === 'confirmed')
+        .forEach(tx => {
+          const amt = Math.round((Number(tx.amount) || 0) * 100) / 100;
+          if (amt <= 0) return;
+
+          const vLabelAr =
+            tx.type === 'issue'
+              ? 'صرف عهدة'
+              : tx.type === 'topup'
+              ? 'تعزيز عهدة'
+              : tx.type === 'settlement'
+              ? 'تسوية عهدة'
+              : 'رد عهدة';
+          const vLabelEn =
+            tx.type === 'issue'
+              ? 'Custody Issue'
+              : tx.type === 'topup'
+              ? 'Custody Top-up'
+              : tx.type === 'settlement'
+              ? 'Custody Settlement'
+              : 'Custody Return';
+
+          if (tx.type === 'issue' || tx.type === 'topup') {
+            const srcCash = resolveAccountInfo(
+              tx.bankOrCashAccountId || custody.sourceCashAccountId,
+              '1110',
+              'النقدية والصندوق',
+              'Cash on Hand',
+              'Asset'
+            );
+            entries.push({
+              id: `gl-cust-${tx.id}-1`,
+              postingDate: tx.date,
+              accountId: custodyAcc.id,
+              accountCode: custodyAcc.code,
+              accountName: custodyAcc.name,
+              accountRootType: custodyAcc.rootType,
+              debit: amt,
+              credit: 0,
+              balanceDelta: amt,
+              voucherType: 'payment',
+              voucherTypeLabelAr: vLabelAr,
+              voucherTypeLabelEn: vLabelEn,
+              voucherNo: custody.custodyNumber,
+              sourceId: custody.id,
+              againstAccount: `${srcCash.code} ${srcCash.name}`,
+              partyType: isAr ? 'مسؤول العهدة' : 'Custodian',
+              partyName: custody.custodianName,
+              costCenterId: tx.costCenterId || custody.costCenterId,
+              costCenterName: tx.costCenterName || custody.costCenterName,
+              branchId: tx.branchId || custody.branchId,
+              branchName: tx.branchName || custody.branchName,
+              remarks: tx.description
+            });
+            entries.push({
+              id: `gl-cust-${tx.id}-2`,
+              postingDate: tx.date,
+              accountId: srcCash.id,
+              accountCode: srcCash.code,
+              accountName: srcCash.name,
+              accountRootType: srcCash.rootType,
+              debit: 0,
+              credit: amt,
+              balanceDelta: -amt,
+              voucherType: 'payment',
+              voucherTypeLabelAr: vLabelAr,
+              voucherTypeLabelEn: vLabelEn,
+              voucherNo: custody.custodyNumber,
+              sourceId: custody.id,
+              againstAccount: `${custodyAcc.code} ${custodyAcc.name}`,
+              partyType: isAr ? 'مسؤول العهدة' : 'Custodian',
+              partyName: custody.custodianName,
+              costCenterId: tx.costCenterId || custody.costCenterId,
+              costCenterName: tx.costCenterName || custody.costCenterName,
+              branchId: tx.branchId || custody.branchId,
+              branchName: tx.branchName || custody.branchName,
+              remarks: tx.description
+            });
+          } else if (tx.type === 'settlement') {
+            const expAcc = resolveAccountInfo(
+              tx.expenseAccountId || tx.expenseCategory,
+              '5300',
+              tx.expenseCategory ? getExpenseCategoryLabel(tx.expenseCategory) : 'مصروفات التشغيل',
+              tx.expenseCategory ? getExpenseCategoryLabel(tx.expenseCategory) : 'Operating Expenses',
+              'Expense'
+            );
+            entries.push({
+              id: `gl-cust-${tx.id}-1`,
+              postingDate: tx.date,
+              accountId: expAcc.id,
+              accountCode: expAcc.code,
+              accountName: expAcc.name,
+              accountRootType: expAcc.rootType,
+              debit: amt,
+              credit: 0,
+              balanceDelta: amt,
+              voucherType: 'payment',
+              voucherTypeLabelAr: vLabelAr,
+              voucherTypeLabelEn: vLabelEn,
+              voucherNo: custody.custodyNumber,
+              sourceId: custody.id,
+              againstAccount: `${custodyAcc.code} ${custodyAcc.name}`,
+              partyType: isAr ? 'مسؤول العهدة' : 'Custodian',
+              partyName: custody.custodianName,
+              costCenterId: tx.costCenterId || custody.costCenterId,
+              costCenterName: tx.costCenterName || custody.costCenterName,
+              branchId: tx.branchId || custody.branchId,
+              branchName: tx.branchName || custody.branchName,
+              remarks: tx.description
+            });
+            entries.push({
+              id: `gl-cust-${tx.id}-2`,
+              postingDate: tx.date,
+              accountId: custodyAcc.id,
+              accountCode: custodyAcc.code,
+              accountName: custodyAcc.name,
+              accountRootType: custodyAcc.rootType,
+              debit: 0,
+              credit: amt,
+              balanceDelta: -amt,
+              voucherType: 'payment',
+              voucherTypeLabelAr: vLabelAr,
+              voucherTypeLabelEn: vLabelEn,
+              voucherNo: custody.custodyNumber,
+              sourceId: custody.id,
+              againstAccount: `${expAcc.code} ${expAcc.name}`,
+              partyType: isAr ? 'مسؤول العهدة' : 'Custodian',
+              partyName: custody.custodianName,
+              costCenterId: tx.costCenterId || custody.costCenterId,
+              costCenterName: tx.costCenterName || custody.costCenterName,
+              branchId: tx.branchId || custody.branchId,
+              branchName: tx.branchName || custody.branchName,
+              remarks: tx.description
+            });
+          } else if (tx.type === 'return') {
+            const retCash = resolveAccountInfo(
+              tx.bankOrCashAccountId || custody.sourceCashAccountId,
+              '1110',
+              'النقدية والصندوق',
+              'Cash on Hand',
+              'Asset'
+            );
+            entries.push({
+              id: `gl-cust-${tx.id}-1`,
+              postingDate: tx.date,
+              accountId: retCash.id,
+              accountCode: retCash.code,
+              accountName: retCash.name,
+              accountRootType: retCash.rootType,
+              debit: amt,
+              credit: 0,
+              balanceDelta: amt,
+              voucherType: 'payment',
+              voucherTypeLabelAr: vLabelAr,
+              voucherTypeLabelEn: vLabelEn,
+              voucherNo: custody.custodyNumber,
+              sourceId: custody.id,
+              againstAccount: `${custodyAcc.code} ${custodyAcc.name}`,
+              partyType: isAr ? 'مسؤول العهدة' : 'Custodian',
+              partyName: custody.custodianName,
+              costCenterId: tx.costCenterId || custody.costCenterId,
+              costCenterName: tx.costCenterName || custody.costCenterName,
+              branchId: tx.branchId || custody.branchId,
+              branchName: tx.branchName || custody.branchName,
+              remarks: tx.description
+            });
+            entries.push({
+              id: `gl-cust-${tx.id}-2`,
+              postingDate: tx.date,
+              accountId: custodyAcc.id,
+              accountCode: custodyAcc.code,
+              accountName: custodyAcc.name,
+              accountRootType: custodyAcc.rootType,
+              debit: 0,
+              credit: amt,
+              balanceDelta: -amt,
+              voucherType: 'payment',
+              voucherTypeLabelAr: vLabelAr,
+              voucherTypeLabelEn: vLabelEn,
+              voucherNo: custody.custodyNumber,
+              sourceId: custody.id,
+              againstAccount: `${retCash.code} ${retCash.name}`,
+              partyType: isAr ? 'مسؤول العهدة' : 'Custodian',
+              partyName: custody.custodianName,
+              costCenterId: tx.costCenterId || custody.costCenterId,
+              costCenterName: tx.costCenterName || custody.costCenterName,
+              branchId: tx.branchId || custody.branchId,
+              branchName: tx.branchName || custody.branchName,
+              remarks: tx.description
+            });
+          }
+        });
+    });
 
     // 3. Sales Invoices (issued / non-draft / non-cancelled)
     const activeInvoiceIds = new Set<string>();
@@ -681,6 +1013,7 @@ export const GeneralLedgerTab: React.FC = () => {
   }, [
     journalEntries,
     paymentEntries,
+    custodies,
     invoices,
     purchaseInvoices,
     posInvoices,
@@ -1547,6 +1880,48 @@ export const GeneralLedgerTab: React.FC = () => {
             });
           });
         });
+
+      // Cash Custodies assigned to this Employee (العهد النقدية فقط)
+      custodies
+        .filter(c => (c.custodyKind || 'cash') !== 'asset' && c.custodianType === 'employee' && empMatches(c.custodianId, c.custodianName))
+        .forEach(custody => {
+          (custody.transactions || [])
+            .filter(tx => tx.status === 'confirmed')
+            .forEach(tx => {
+              const amt = Math.round((Number(tx.amount) || 0) * 100) / 100;
+              if (amt <= 0) return;
+              const isInflowToCustodian = tx.type === 'issue' || tx.type === 'topup';
+              rawRows.push({
+                id: `stmt-cust-${tx.id}`,
+                date: tx.date,
+                docTypeKey: 'payment',
+                docTypeLabelAr:
+                  tx.type === 'issue'
+                    ? 'صرف عهدة للموظف'
+                    : tx.type === 'topup'
+                    ? 'تعزيز عهدة للموظف'
+                    : tx.type === 'settlement'
+                    ? 'تسوية مصروف من العهدة'
+                    : 'رد باقي العهدة للخزنة',
+                docTypeLabelEn:
+                  tx.type === 'issue'
+                    ? 'Custody Issue'
+                    : tx.type === 'topup'
+                    ? 'Custody Top-up'
+                    : tx.type === 'settlement'
+                    ? 'Custody Settlement'
+                    : 'Custody Return',
+                referenceNo: custody.custodyNumber,
+                description: tx.description || custody.title,
+                debit: isInflowToCustodian ? amt : 0,
+                credit: isInflowToCustodian ? 0 : amt,
+                statusLabel: tx.status,
+                costCenterName: tx.costCenterName || custody.costCenterName,
+                branchName: tx.branchName || custody.branchName,
+                notes: tx.referenceNumber ? `${isAr ? 'مرجع:' : 'Ref:'} ${tx.referenceNumber}` : custody.title
+              });
+            });
+        });
     }
 
     const sortedAll = rawRows.sort((a, b) => {
@@ -1610,6 +1985,7 @@ export const GeneralLedgerTab: React.FC = () => {
     posInvoices,
     purchaseInvoices,
     paymentEntries,
+    custodies,
     journalEntries,
     salarySlips,
     hrPenaltiesRewards,
@@ -1925,8 +2301,10 @@ export const GeneralLedgerTab: React.FC = () => {
   return (
     <div className="space-y-4">
       {/* 0. TOP LEDGER & PARTY ACCOUNT STATEMENTS BAR */}
+      {(!modalMode || ledgerViewMode !== 'gl') && (
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-2 shadow-xs no-print">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className={`flex flex-wrap items-center gap-2 ${modalMode ? 'justify-end' : 'justify-between'}`}>
+          {!modalMode && (
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
@@ -1992,6 +2370,7 @@ export const GeneralLedgerTab: React.FC = () => {
               <span>{isAr ? 'دفتر الأستاذ موظفين' : 'Employees Ledger'}</span>
             </button>
           </div>
+          )}
 
           {ledgerViewMode !== 'gl' && (
             <div className="flex flex-wrap items-center gap-2">
@@ -2031,6 +2410,7 @@ export const GeneralLedgerTab: React.FC = () => {
           )}
         </div>
       </div>
+      )}
 
       {ledgerViewMode === 'gl' ? (
         <>
@@ -2324,7 +2704,26 @@ export const GeneralLedgerTab: React.FC = () => {
                   return (
                     <tr
                       key={row.id}
-                      onClick={() => setInspectedVoucherKey(`${row.voucherType}::${row.voucherNo}`)}
+                      onClick={() => {
+                        if (
+                          row.voucherType === 'sales_invoice' ||
+                          row.voucherType === 'purchase_invoice' ||
+                          row.voucherType === 'payment'
+                        ) {
+                          const opened = handleOpenReferencedDocument(row.voucherType, row.voucherNo, row.sourceId);
+                          if (opened) return;
+                        }
+                        setInspectedVoucherKey(`${row.voucherType}::${row.voucherNo}`);
+                      }}
+                      title={
+                        row.voucherType === 'sales_invoice' ||
+                        row.voucherType === 'purchase_invoice' ||
+                        row.voucherType === 'payment'
+                          ? isAr
+                            ? 'اضغط لفتح المستند ومراجعته أو تعديله أو سداده في نفس الشاشة'
+                            : 'Click to open document in place'
+                          : undefined
+                      }
                       className={`cursor-pointer transition-colors ${
                         isSelected
                           ? 'bg-indigo-50/40 dark:bg-indigo-950/25'
@@ -2366,12 +2765,28 @@ export const GeneralLedgerTab: React.FC = () => {
                       <td className="py-2.5 px-3 text-end font-mono font-bold tabular-nums text-slate-900 dark:text-white whitespace-nowrap">
                         {formatSignedBalance(row.runningBalance)}
                       </td>
-                      <td className="py-2.5 px-3 whitespace-nowrap">
+                      <td className="py-2.5 px-3 whitespace-nowrap" onClick={e => e.stopPropagation()}>
                         <div className="flex items-center gap-1.5">
                           {voucherBadge(row)}
-                          <span className="font-mono font-semibold text-indigo-600 dark:text-indigo-400">
-                            {row.voucherNo}
-                          </span>
+                          {row.voucherType === 'sales_invoice' ||
+                          row.voucherType === 'purchase_invoice' ||
+                          row.voucherType === 'payment' ? (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenReferencedDocument(row.voucherType, row.voucherNo, row.sourceId)}
+                              className="font-mono font-semibold text-indigo-600 dark:text-indigo-400 underline decoration-indigo-300 dark:decoration-indigo-700 underline-offset-2 hover:text-indigo-800"
+                            >
+                              {row.voucherNo}
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setInspectedVoucherKey(`${row.voucherType}::${row.voucherNo}`)}
+                              className="font-mono font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
+                            >
+                              {row.voucherNo}
+                            </button>
+                          )}
                         </div>
                       </td>
                       <td className="py-2.5 px-3 max-w-[200px]">
@@ -2473,7 +2888,17 @@ export const GeneralLedgerTab: React.FC = () => {
                       {group.rows.map(r => (
                         <tr
                           key={r.id}
-                          onClick={() => setInspectedVoucherKey(`${r.voucherType}::${r.voucherNo}`)}
+                          onClick={() => {
+                            if (
+                              r.voucherType === 'sales_invoice' ||
+                              r.voucherType === 'purchase_invoice' ||
+                              r.voucherType === 'payment'
+                            ) {
+                              const opened = handleOpenReferencedDocument(r.voucherType, r.voucherNo, r.sourceId);
+                              if (opened) return;
+                            }
+                            setInspectedVoucherKey(`${r.voucherType}::${r.voucherNo}`);
+                          }}
                           className="cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/40"
                         >
                           <td className="py-2 px-3 font-mono text-slate-600 dark:text-slate-400 whitespace-nowrap">{r.postingDate}</td>
@@ -2659,7 +3084,7 @@ export const GeneralLedgerTab: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => {
-                        const targetTab = head.voucherType === 'journal' ? 'journals' : 'payments';
+                        const targetTab = head.voucherType === 'journal' ? 'journals' : 'treasury';
                         setInspectedVoucherKey(null);
                         setAccountingSubTab(targetTab);
                       }}
@@ -2670,6 +3095,23 @@ export const GeneralLedgerTab: React.FC = () => {
                         {head.voucherType === 'journal'
                           ? isAr ? 'الانتقال إلى قيود اليومية' : 'Open Journal Entries'
                           : isAr ? 'الانتقال إلى السندات' : 'Open Vouchers'}
+                      </span>
+                    </button>
+                  )}
+                  {(head.voucherType === 'sales_invoice' || head.voucherType === 'purchase_invoice' || head.voucherType === 'payment') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setInspectedVoucherKey(null);
+                        handleOpenReferencedDocument(head.voucherType, head.voucherNo, head.sourceId);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 text-white transition-colors"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>
+                        {head.voucherType === 'payment'
+                          ? isAr ? 'فتح السند للتعديل' : 'Open Voucher'
+                          : isAr ? 'فتح الفاتورة (تعديل / دفع / مراجعة)' : 'Open Invoice / Bill'}
                       </span>
                     </button>
                   )}
@@ -2726,7 +3168,8 @@ export const GeneralLedgerTab: React.FC = () => {
         <div className="space-y-4">
           {/* Selector & Date Range Toolbar */}
           <div className="p-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl space-y-3 no-print">
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
+            <div className={`grid grid-cols-1 gap-3 items-end ${modalMode && initialPartyId ? 'md:grid-cols-2' : 'md:grid-cols-3'}`}>
+              {!(modalMode && initialPartyId) && (
               <div>
                 {ledgerViewMode === 'client' && (
                   <PartySearchSelect
@@ -2769,6 +3212,7 @@ export const GeneralLedgerTab: React.FC = () => {
                   />
                 )}
               </div>
+              )}
 
               <div>
                 <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
@@ -2952,7 +3396,30 @@ export const GeneralLedgerTab: React.FC = () => {
                         {partyStatementData.rows.map(row => (
                           <React.Fragment key={row.id}>
                             <tr
-                              onClick={() => setInspectedStatementRow(row)}
+                              onClick={() => {
+                                if (
+                                  row.docTypeKey === 'invoice' ||
+                                  row.docTypeKey === 'return' ||
+                                  row.docTypeKey === 'bill' ||
+                                  row.docTypeKey === 'bill_return' ||
+                                  row.docTypeKey === 'payment'
+                                ) {
+                                  const opened = handleOpenReferencedDocument(row.docTypeKey, row.referenceNo);
+                                  if (opened) return;
+                                }
+                                setInspectedStatementRow(row);
+                              }}
+                              title={
+                                row.docTypeKey === 'invoice' ||
+                                row.docTypeKey === 'return' ||
+                                row.docTypeKey === 'bill' ||
+                                row.docTypeKey === 'bill_return' ||
+                                row.docTypeKey === 'payment'
+                                  ? isAr
+                                    ? 'اضغط لفتح المستند ومراجعته أو تعديله أو سداده في نفس الشاشة'
+                                    : 'Click to open document in place'
+                                  : undefined
+                              }
                               className={`cursor-pointer transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/40 ${
                                 row.informationalOnly ? 'opacity-70 bg-slate-50/40 dark:bg-slate-800/20' : ''
                               }`}
@@ -2975,8 +3442,33 @@ export const GeneralLedgerTab: React.FC = () => {
                                   {isAr ? row.docTypeLabelAr : row.docTypeLabelEn}
                                 </span>
                               </td>
-                              <td className="py-2.5 px-3 font-mono font-semibold text-indigo-600 dark:text-indigo-400 whitespace-nowrap">
-                                {row.referenceNo}
+                              <td className="py-2.5 px-3 font-mono font-semibold text-indigo-600 dark:text-indigo-400 whitespace-nowrap" onClick={e => e.stopPropagation()}>
+                                {row.docTypeKey === 'invoice' ||
+                                row.docTypeKey === 'return' ||
+                                row.docTypeKey === 'bill' ||
+                                row.docTypeKey === 'bill_return' ||
+                                row.docTypeKey === 'payment' ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const opened = handleOpenReferencedDocument(row.docTypeKey, row.referenceNo);
+                                      if (!opened) setInspectedStatementRow(row);
+                                    }}
+                                    title={isAr ? 'اضغط لفتح المستند ومراجعته أو تعديله أو دفعه' : 'Open document to review, edit, or pay'}
+                                    className="inline-flex items-center gap-1 underline decoration-indigo-300 dark:decoration-indigo-700 underline-offset-2 hover:text-indigo-800 dark:hover:text-indigo-300 cursor-pointer"
+                                  >
+                                    <FileText className="w-3 h-3 shrink-0" />
+                                    <span>{row.referenceNo}</span>
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setInspectedStatementRow(row)}
+                                    className="hover:underline"
+                                  >
+                                    {row.referenceNo}
+                                  </button>
+                                )}
                               </td>
                               <td className="py-2.5 px-3 text-slate-800 dark:text-slate-200 max-w-xs">
                                 <div className="font-medium truncate" title={row.description}>
@@ -3083,7 +3575,7 @@ export const GeneralLedgerTab: React.FC = () => {
 
           {/* Row Detail Modal ('كل التفاصيل' single transaction drill-down) */}
           {inspectedStatementRow && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs no-print">
+            <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs no-print">
               <div className="w-full max-w-2xl bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xl overflow-hidden max-h-[88vh] flex flex-col">
                 <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100 dark:border-slate-800">
                   <div>
@@ -3187,7 +3679,31 @@ export const GeneralLedgerTab: React.FC = () => {
                   )}
                 </div>
 
-                <div className="px-5 py-3 border-t border-slate-100 dark:border-slate-800 flex justify-end bg-slate-50/50 dark:bg-slate-800/30">
+                <div className="px-5 py-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 bg-slate-50/50 dark:bg-slate-800/30">
+                  <div>
+                    {(inspectedStatementRow.docTypeKey === 'invoice' ||
+                      inspectedStatementRow.docTypeKey === 'return' ||
+                      inspectedStatementRow.docTypeKey === 'bill' ||
+                      inspectedStatementRow.docTypeKey === 'bill_return' ||
+                      inspectedStatementRow.docTypeKey === 'payment') && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const targetRow = inspectedStatementRow;
+                          setInspectedStatementRow(null);
+                          handleOpenReferencedDocument(targetRow.docTypeKey, targetRow.referenceNo);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 transition-colors"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        <span>
+                          {inspectedStatementRow.docTypeKey === 'payment'
+                            ? isAr ? 'فتح السند' : 'Open Voucher'
+                            : isAr ? 'فتح الفاتورة (تعديل / سداد / مراجعة)' : 'Open Invoice / Bill'}
+                        </span>
+                      </button>
+                    )}
+                  </div>
                   <button
                     type="button"
                     onClick={() => setInspectedStatementRow(null)}
@@ -3224,7 +3740,7 @@ export const GeneralLedgerTab: React.FC = () => {
 
           {/* Printable A4 Account Statement Modal */}
           {isPrintStatementOpen && activePartyMeta && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs overflow-y-auto print:p-0 print:bg-white">
+            <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs overflow-y-auto print:p-0 print:bg-white">
               <div className="w-full max-w-4xl bg-white text-slate-900 rounded-2xl shadow-2xl overflow-hidden my-auto max-h-[92vh] flex flex-col print:shadow-none print:border-none print:max-h-none print:overflow-visible print:my-0">
                 <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5 border-b border-slate-200 bg-slate-50 no-print">
                   <span className="text-sm font-bold text-slate-900 flex items-center gap-2">

@@ -15,6 +15,7 @@ import { SelectionExportBar } from '../../components/Common/SelectionExportBar';
 import { ModuleSettingsPanel } from '../../components/Common/ModuleSettingsPanel';
 import { DocumentPrintModal } from '../../components/Common/DocumentPrintModal';
 import { ModuleSubTabsBar } from '../../components/Common/ModuleSubTabsBar';
+import { PartyStatementModal } from '../../components/Common/PartyStatementModal';
 import { mapSalarySlipToPrintable } from '../../utils/printableDocMappers';
 import {
   ExportColumn,
@@ -27,6 +28,7 @@ import {
   CheckCircle2,
   CreditCard,
   Edit3,
+  Eye,
   FileCheck2,
   FileSpreadsheet,
   LayoutGrid,
@@ -90,6 +92,7 @@ export const PayrollModule: React.FC = () => {
 
   // Manual Salary Slip Editor Modal
   const [editingSlip, setEditingSlip] = useState<SalarySlip | null>(null);
+  const [statementEmployee, setStatementEmployee] = useState<{ id: string; name: string } | null>(null);
   const [isNewManualSlip, setIsNewManualSlip] = useState(false);
   const [confirmDeleteSlip, setConfirmDeleteSlip] = useState(false);
   const [pendingEmpSwitchId, setPendingEmpSwitchId] = useState<string | null>(null);
@@ -937,6 +940,21 @@ export const PayrollModule: React.FC = () => {
                 <p className="text-xs text-slate-500 mt-0.5 font-mono">{editingSlip.slipNumber}</p>
               </div>
               <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                {editingSlip.employeeId && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setStatementEmployee({
+                        id: editingSlip.employeeId,
+                        name: editingSlip.employeeName
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-100 rounded-lg whitespace-nowrap"
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                    <span>{isAr ? 'كشف حساب الموظف' : 'Statement'}</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -1395,6 +1413,13 @@ export const PayrollModule: React.FC = () => {
           elementId="printable-slip"
         />
       )}
+      <PartyStatementModal
+        isOpen={Boolean(statementEmployee)}
+        partyType="employee"
+        partyId={statementEmployee?.id || ''}
+        partyName={statementEmployee?.name}
+        onClose={() => setStatementEmployee(null)}
+      />
     </div>
   );
 };

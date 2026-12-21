@@ -11,5 +11,9 @@ export type {
   BuiltInAssetCategory,
   AssetCategory,
   AssetCategoryMaster,
-  AssetStatus
+  AssetStatus,
+  CustodyRecord,
+  CustodyTransaction,
+  CustodyTransactionType,
+  CustodyStatus
 } from '../../types/erp';

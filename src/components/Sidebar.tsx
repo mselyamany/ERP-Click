@@ -14,10 +14,10 @@ import {
   CrmSubTab,
   MaintenanceSubTab,
   HealthcareSubTab,
-  BuildSubTab,
   WaPilotSubTab,
   AiSubTab,
-  ZatcaSubTab
+  ZatcaSubTab,
+  BuildSubTab
 } from '../context/ErpContext';
 import { UserPermission } from '../types/erp';
 import { ModuleIconRenderer } from '../utils/moduleIcons';
@@ -39,8 +39,6 @@ import {
   LogOut,
   MousePointerClick,
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
   FileSpreadsheet,
   Wallet,
   Landmark,
@@ -75,17 +73,19 @@ import {
   Boxes,
   BookText,
   Stethoscope,
-  Hammer,
-  Code2,
-  Printer,
-  Monitor,
   Send,
   ScrollText,
   Bell,
-  LayoutGrid,
   Bot,
   Plug,
-  QrCode
+  QrCode,
+  Truck,
+  Briefcase,
+  Hammer,
+  Printer,
+  Code2,
+  Palette,
+  DatabaseBackup
 } from 'lucide-react';
 import { WhatsAppIcon } from './Common/WhatsAppIcon';
 
@@ -143,14 +143,14 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, setMobileOpen }) =
     setMaintenanceSubTab,
     healthcareSubTab,
     setHealthcareSubTab,
-    buildSubTab,
-    setBuildSubTab,
     waPilotSubTab,
     setWaPilotSubTab,
     aiSubTab,
     setAiSubTab,
     zatcaSubTab,
     setZatcaSubTab,
+    buildSubTab,
+    setBuildSubTab,
     language,
     setLanguage,
     darkMode,
@@ -198,14 +198,16 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, setMobileOpen }) =
   const moduleSubMenus: Partial<Record<NavTab, SubMenuItem[]>> = {
     accounting: [
       { id: 'coa', labelAr: 'دليل الحسابات', labelEn: 'Chart of Accounts', icon: BookOpen },
+      { id: 'receivables', labelAr: 'حسابات مدينة', labelEn: 'Receivables', icon: Users },
+      { id: 'payables', labelAr: 'حسابات دائنة', labelEn: 'Payables', icon: Truck },
+      { id: 'treasury', labelAr: 'الخزنة', labelEn: 'Treasury', icon: Wallet },
+      { id: 'custody', labelAr: 'العهد', labelEn: 'Custody', icon: Briefcase },
+      { id: 'payments', labelAr: 'السندات', labelEn: 'Vouchers', icon: Receipt },
       { id: 'journals', labelAr: 'قيود اليومية', labelEn: 'Journal Entries', icon: FileSpreadsheet },
-      { id: 'general_ledger', labelAr: 'دفتر الأستاذ العام', labelEn: 'General Ledger', icon: BookText },
-      { id: 'payments', labelAr: 'السندات', labelEn: 'Vouchers', icon: CreditCard },
-      { id: 'payment_methods', labelAr: 'طرق السداد', labelEn: 'Payment Methods', icon: Wallet },
-      { id: 'assets', labelAr: 'الأصول', labelEn: 'Fixed Assets', icon: Landmark },
+      { id: 'assets', labelAr: 'الأصول الثابتة', labelEn: 'Fixed Assets', icon: Landmark },
+      { id: 'reports', labelAr: 'التقارير المالية', labelEn: 'Financial Reports', icon: BarChart3, permKey: 'accounting', permAction: 'reports' },
       { id: 'cost_centers', labelAr: 'مراكز التكلفة', labelEn: 'Cost Centers', icon: Target },
-      { id: 'companies', labelAr: 'الشركات والفروع', labelEn: 'Companies & Branches', icon: Building2 },
-      { id: 'reports', labelAr: 'تقارير المحاسبة', labelEn: 'Accounting Reports', icon: BarChart3, permKey: 'accounting', permAction: 'reports' },
+      { id: 'companies', labelAr: 'الشركات', labelEn: 'Companies', icon: Building2 },
       { id: 'settings', labelAr: 'الإعدادات', labelEn: 'Settings', icon: Settings, permKey: 'accounting', permAction: 'settings' }
     ],
     selling: [
@@ -299,16 +301,6 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, setMobileOpen }) =
       { id: 'reports', labelAr: 'تقارير الرعاية الصحية', labelEn: 'Healthcare Reports', icon: BarChart3, permKey: 'healthcare', permAction: 'reports' },
       { id: 'settings', labelAr: 'إعدادات الاستقبال', labelEn: 'Reception Settings', icon: Settings, permKey: 'healthcare', permAction: 'settings' }
     ],
-    build: [
-      { id: 'installed_apps', labelAr: 'التطبيقات المثبتة', labelEn: 'Installed Apps', icon: LayoutGrid },
-      { id: 'print_formats', labelAr: 'نماذج الطباعة', labelEn: 'Print Formats', icon: Printer },
-      { id: 'doctypes', labelAr: 'تخصيص الحقول والنماذج', labelEn: 'DocTypes & Fields', icon: Layers },
-      { id: 'reports', labelAr: 'منشئ التقارير المخصصة', labelEn: 'Report Builder', icon: BarChart3 },
-      { id: 'scripts', labelAr: 'قواعد الخلفية والأتمتة', labelEn: 'Backend Scripts', icon: Code2 },
-      { id: 'translations', labelAr: 'الترجمة والمصطلحات', labelEn: 'Translations', icon: Languages },
-      { id: 'display_formatting', labelAr: 'العرض والتنسيق', labelEn: 'Display & Formatting', icon: Monitor },
-      { id: 'data_transfer', labelAr: 'نقل البيانات', labelEn: 'Data Transfer', icon: FileSpreadsheet }
-    ],
     wa_pilot: [
       { id: 'inbox', labelAr: 'الإرسال السريع والوارد', labelEn: 'Quick Send & Inbox', icon: Send },
       { id: 'campaigns', labelAr: 'الحملات والبث الجماعي', labelEn: 'Campaigns & Broadcast', icon: Megaphone },
@@ -329,12 +321,25 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, setMobileOpen }) =
       { id: 'setup', labelAr: 'الإعداد وشهادات CSID', labelEn: 'Onboarding & Setup', icon: Cog, permKey: 'zatca', permAction: 'settings' },
       { id: 'logs', labelAr: 'سجل عمليات Fatoora', labelEn: 'Fatoora Logs', icon: ScrollText, permKey: 'zatca', permAction: 'view' },
       { id: 'reports', labelAr: 'تقرير المطابقة الضريبية', labelEn: 'ZATCA vs ERP Report', icon: BarChart3, permKey: 'zatca', permAction: 'reports' }
+    ],
+    build: [
+      { id: 'installed_apps', labelAr: 'التطبيقات المثبتة', labelEn: 'Installed Apps', icon: Boxes },
+      { id: 'print_formats', labelAr: 'قوالب الطباعة', labelEn: 'Print Formats', icon: Printer },
+      { id: 'doctypes', labelAr: 'تخصيص الحقول والنماذج', labelEn: 'DocTypes & Fields', icon: Sliders },
+      { id: 'reports', labelAr: 'منشئ التقارير المخصصة', labelEn: 'Custom Reports', icon: BarChart3 },
+      { id: 'scripts', labelAr: 'أتمتة وقواعد الخلفية', labelEn: 'Backend Scripts', icon: Code2 },
+      { id: 'translations', labelAr: 'الترجمة والمصطلحات', labelEn: 'Translations', icon: Languages },
+      { id: 'display_formatting', labelAr: 'المظهر والأيقونات والخلفية', labelEn: 'Display & Theme', icon: Palette },
+      { id: 'data_transfer', labelAr: 'استيراد وتصدير البيانات', labelEn: 'Data Import & Export', icon: DatabaseBackup }
     ]
   };
 
   const getCurrentSubTabFor = (tabId: NavTab): string | undefined => {
     switch (tabId) {
       case 'accounting':
+        if (accountingSubTab === 'payment_methods') return 'treasury';
+        if (accountingSubTab === 'ledger') return 'journals';
+        if (accountingSubTab === 'general_ledger') return 'reports';
         return accountingSubTab;
       case 'selling':
         return sellingSubTab;
@@ -358,14 +363,14 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, setMobileOpen }) =
         return maintenanceSubTab;
       case 'healthcare':
         return healthcareSubTab;
-      case 'build':
-        return buildSubTab;
       case 'wa_pilot':
         return waPilotSubTab;
       case 'ai':
         return aiSubTab;
       case 'zatca':
         return zatcaSubTab;
+      case 'build':
+        return buildSubTab;
       default:
         return undefined;
     }
@@ -409,9 +414,6 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, setMobileOpen }) =
       case 'healthcare':
         setHealthcareSubTab(subId as HealthcareSubTab);
         break;
-      case 'build':
-        setBuildSubTab(subId as BuildSubTab);
-        break;
       case 'wa_pilot':
         setWaPilotSubTab(subId as WaPilotSubTab);
         break;
@@ -420,6 +422,9 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, setMobileOpen }) =
         break;
       case 'zatca':
         setZatcaSubTab(subId as ZatcaSubTab);
+        break;
+      case 'build':
+        setBuildSubTab(subId as BuildSubTab);
         break;
     }
     setActiveTab(tabId);
@@ -595,7 +600,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, setMobileOpen }) =
       )}
 
       <aside
-        className={`fixed top-0 bottom-0 z-50 flex flex-col w-64 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs border-e border-slate-200 dark:border-slate-800 transition-transform duration-200 ease-out lg:translate-x-0 ${
+        className={`fixed top-0 bottom-0 z-50 flex flex-col w-64 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-e border-slate-200 dark:border-slate-800 transition-transform duration-200 lg:translate-x-0 ${
           isAr ? 'right-0' : 'left-0'
         } ${
           mobileOpen
@@ -610,7 +615,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, setMobileOpen }) =
           <div className="flex items-center gap-2.5 min-w-0">
             {systemSettings.systemLogoUrl && systemSettings.showLogoInSidebar !== false ? (
               <div
-                className={`flex items-center justify-center shrink-0 overflow-hidden bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 ${
+                className={`flex items-center justify-center shrink-0 overflow-hidden bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-xs ${
                   systemSettings.systemLogoSize === 'lg'
                     ? 'w-11 h-11'
                     : systemSettings.systemLogoSize === 'sm'
@@ -628,7 +633,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, setMobileOpen }) =
               </div>
             ) : (
               <div
-                className={`flex items-center justify-center bg-indigo-600 text-white shrink-0 ${
+                className={`flex items-center justify-center bg-indigo-600 text-white shadow-xs shrink-0 ${
                   systemSettings.systemLogoSize === 'lg'
                     ? 'w-10 h-10'
                     : systemSettings.systemLogoSize === 'sm'
@@ -673,6 +678,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, setMobileOpen }) =
                   const isMenuOpen = Boolean(openMenus[item.id]);
                   const isActive = activeTab === item.id;
                   const currentSub = isActive ? getCurrentSubTabFor(item.id) : undefined;
+                  const itemLabel = isAr ? item.labelAr : item.labelEn;
 
                   return (
                     <div key={item.id} className="space-y-1">
@@ -680,10 +686,10 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, setMobileOpen }) =
                         type="button"
                         onClick={() => handleNavClick(item.id)}
                         aria-expanded={subItems ? isMenuOpen : undefined}
-                        className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-medium transition-colors ${
+                        className={`group w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-medium transition-colors ${
                           isActive
                             ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 font-semibold'
-                            : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-200'
+                            : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-white'
                         }`}
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
@@ -692,12 +698,15 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, setMobileOpen }) =
                             fallbackIcon={item.icon}
                             customModuleIcons={systemSettings.customModuleIcons}
                             className={`w-4 h-4 shrink-0 ${
-                              isActive ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-400 dark:text-slate-500'
+                              isActive
+                                ? 'text-indigo-600 dark:text-indigo-400'
+                                : 'text-slate-400 dark:text-slate-500 group-hover:text-slate-600 dark:group-hover:text-slate-300'
                             }`}
                             imageClassName="w-4 h-4 rounded-sm object-contain shrink-0"
                           />
-                          <span className="truncate">{isAr ? item.labelAr : item.labelEn}</span>
+                          <span className="truncate">{itemLabel}</span>
                         </div>
+
                         <div className="flex items-center gap-1.5 shrink-0">
                           {item.badge !== undefined && (
                             <span className="font-mono text-[11px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
@@ -705,41 +714,56 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, setMobileOpen }) =
                             </span>
                           )}
                           {subItems && (
-                            isMenuOpen ? (
-                              <ChevronDown className="w-3.5 h-3.5 text-indigo-500" />
-                            ) : isAr ? (
-                              <ChevronLeft className="w-3.5 h-3.5 text-slate-400" />
-                            ) : (
-                              <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
-                            )
+                            <ChevronDown
+                              className={`w-3.5 h-3.5 transition-transform duration-150 ${
+                                isActive
+                                  ? 'text-indigo-600 dark:text-indigo-400'
+                                  : 'text-slate-400 dark:text-slate-500'
+                              } ${
+                                isMenuOpen
+                                  ? 'rotate-0'
+                                  : isAr
+                                  ? 'rotate-90'
+                                  : '-rotate-90'
+                              }`}
+                            />
                           )}
                         </div>
                       </button>
 
-                      {/* Module's Own Independent Sub-tabs Dropdown */}
+                      {/* Sub-Tabs List */}
                       {subItems && isMenuOpen && (
-                        <div className="ms-3.5 ps-2.5 border-s-2 border-indigo-200/80 dark:border-indigo-900/70 space-y-0.5 py-0.5">
+                        <div className="ms-3.5 ps-2.5 border-s border-slate-200 dark:border-slate-800 space-y-0.5 py-0.5">
                           {subItems
-                            .filter(sub => !sub.permKey || hasPermission(sub.permKey, sub.permAction || 'view'))
+                            .filter(
+                              sub =>
+                                !sub.permKey || hasPermission(sub.permKey, sub.permAction || 'view')
+                            )
                             .map(sub => {
-                            const SubIcon = sub.icon;
-                            const isSubActive = isActive && currentSub === sub.id;
-                            return (
-                              <button
-                                key={`${item.id}-${sub.id}`}
-                                type="button"
-                                onClick={() => handleSelectSubTab(item.id, sub.id)}
-                                className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-[11px] transition-colors ${
-                                  isSubActive
-                                    ? 'bg-indigo-600 text-white font-semibold shadow-xs'
-                                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-slate-200'
-                                }`}
-                              >
-                                <SubIcon className={`w-3.5 h-3.5 shrink-0 ${isSubActive ? 'text-white' : 'text-slate-400'}`} />
-                                <span className="truncate">{isAr ? sub.labelAr : sub.labelEn}</span>
-                              </button>
-                            );
-                          })}
+                              const SubIcon = sub.icon;
+                              const isSubActive = isActive && currentSub === sub.id;
+                              return (
+                                <button
+                                  key={`${item.id}-${sub.id}`}
+                                  type="button"
+                                  onClick={() => handleSelectSubTab(item.id, sub.id)}
+                                  className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-[11px] transition-colors ${
+                                    isSubActive
+                                      ? 'bg-indigo-600 text-white font-semibold'
+                                      : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-white'
+                                  }`}
+                                >
+                                  <SubIcon
+                                    className={`w-3.5 h-3.5 shrink-0 ${
+                                      isSubActive ? 'text-white' : 'text-slate-400 dark:text-slate-500'
+                                    }`}
+                                  />
+                                  <span className="truncate">
+                                    {isAr ? sub.labelAr : sub.labelEn}
+                                  </span>
+                                </button>
+                              );
+                            })}
                         </div>
                       )}
                     </div>
@@ -760,16 +784,16 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, setMobileOpen }) =
                 setMobileOpen(false);
               }
             }}
-            className={`w-full text-start px-3 py-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-800 text-[11px] text-slate-500 dark:text-slate-400 space-y-1.5 transition-colors ${
+            className={`w-full text-start px-3 py-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 text-[11px] text-slate-600 dark:text-slate-300 space-y-1.5 transition-colors ${
               isModuleEnabledForCompany('accounting') && hasPermission('accounting', 'view')
-                ? 'hover:border-indigo-400 cursor-pointer'
+                ? 'hover:border-indigo-300 dark:hover:border-indigo-700 hover:bg-slate-100/80 dark:hover:bg-slate-800 cursor-pointer'
                 : 'cursor-default'
             }`}
           >
-            <div className="flex items-center justify-between gap-1.5 pb-1.5 border-b border-slate-200/70 dark:border-slate-700/70">
+            <div className="flex items-center justify-between gap-1.5 pb-1.5 border-b border-slate-200/80 dark:border-slate-700/80">
               <div className="flex items-center gap-2 min-w-0">
                 {settings.logoUrl ? (
-                  <div className="w-6 h-6 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 flex items-center justify-center overflow-hidden shrink-0">
+                  <div className="w-6 h-6 rounded-md border border-slate-200 dark:border-slate-700 bg-white flex items-center justify-center overflow-hidden shrink-0">
                     <img
                       src={settings.logoUrl}
                       alt={settings.name}
@@ -777,14 +801,14 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, setMobileOpen }) =
                     />
                   </div>
                 ) : (
-                  <Building2 className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                  <Building2 className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
                 )}
-                <span className="font-bold text-slate-800 dark:text-slate-200 truncate">
+                <span className="font-bold text-slate-900 dark:text-white truncate">
                   {isAr ? settings.name : settings.nameEn || settings.name}
                 </span>
               </div>
             </div>
-            <div className="flex items-center justify-between font-mono tabular-nums text-[11px]">
+            <div className="flex items-center justify-between font-mono tabular-nums text-[11px] text-slate-500 dark:text-slate-400">
               <span>
                 {settings.currency} · %{settings.taxRate}
               </span>
@@ -797,20 +821,22 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, setMobileOpen }) =
 
           <div className="flex items-center justify-between gap-1">
             <button
+              type="button"
               onClick={() => setLanguage(isAr ? 'en' : 'ar')}
-              className="flex-1 flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-md text-xs font-medium text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              className="flex-1 flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-md text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
               title={isAr ? 'Switch to English' : 'التبديل للعربية'}
             >
-              <Languages className="w-3.5 h-3.5" />
+              <Languages className="w-3.5 h-3.5 shrink-0" />
               <span>{isAr ? 'English' : 'عربي'}</span>
             </button>
 
             <button
+              type="button"
               onClick={() => setDarkMode(prev => !prev)}
-              className="flex-1 flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-md text-xs font-medium text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              className="flex-1 flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-md text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
               title={darkMode ? (isAr ? 'الوضع النهاري' : 'Light Mode') : isAr ? 'الوضع الليلي' : 'Dark Mode'}
             >
-              {darkMode ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5 text-slate-600" />}
+              {darkMode ? <Sun className="w-3.5 h-3.5 shrink-0" /> : <Moon className="w-3.5 h-3.5 shrink-0" />}
               <span>{darkMode ? (isAr ? 'نهاري' : 'Light') : isAr ? 'ليلي' : 'Dark'}</span>
             </button>
           </div>
@@ -821,7 +847,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, setMobileOpen }) =
               setMobileOpen(false);
               logout();
             }}
-            className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-lg text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 border border-rose-200/70 dark:border-rose-900/60 transition-colors whitespace-nowrap"
+            className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-lg text-xs font-semibold text-rose-600 dark:text-rose-400 bg-rose-50/70 dark:bg-rose-950/30 hover:bg-rose-100 dark:hover:bg-rose-950/60 border border-rose-200/80 dark:border-rose-900/50 transition-colors whitespace-nowrap"
           >
             <LogOut className="w-3.5 h-3.5 shrink-0" />
             <span>{isAr ? 'تسجيل الخروج' : 'Sign Out'}</span>

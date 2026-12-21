@@ -10,6 +10,7 @@ import {
   Invoice,
   DocumentType,
   PurchaseInvoice,
+  PurchaseDocumentType,
   InventoryItem,
   ItemGroup,
   ItemUnit,
@@ -24,6 +25,8 @@ import {
   PaymentMethod,
   PaymentEntry,
   Expense,
+  CustodyRecord,
+  CustodyTransaction,
   Project,
   Employee,
   ActivityLog,
@@ -113,6 +116,12 @@ import { DuplicatePolicy, ExcelEntityKey, ExcelPublishResult } from '../utils/ex
 import type { PrintableDocData } from '../components/Common/PrintableDocumentView';
 
 export type AccountingSubTab =
+  | 'receivables'
+  | 'payables'
+  | 'treasury'
+  | 'custody'
+  | 'ledger'
+  | 'reports'
   | 'coa'
   | 'journals'
   | 'general_ledger'
@@ -121,7 +130,6 @@ export type AccountingSubTab =
   | 'assets'
   | 'cost_centers'
   | 'companies'
-  | 'reports'
   | 'settings';
 
 export type SellingSubTab =
@@ -249,6 +257,14 @@ export interface PendingOtpChallenge {
   maskedTarget: string;
   companyName: string;
   settings: WaPilotSettings;
+}
+
+export interface EntityDeleteResult {
+  ok: boolean;
+  reason?: 'has_transactions' | 'not_found' | 'no_permission';
+  linkedCount?: number;
+  messageAr?: string;
+  messageEn?: string;
 }
 
 export type NavTab =
@@ -411,7 +427,8 @@ export interface ErpContextType {
   invoices: Invoice[];
   addClient: (c: Omit<Client, 'id' | 'createdAt' | 'totalBilled' | 'totalPaid' | 'balanceDue'>) => Client;
   updateClient: (id: string, updated: Partial<Client>) => void;
-  deleteClient: (id: string) => void;
+  deleteClient: (id: string) => EntityDeleteResult;
+  getClientTransactionsCount: (id: string) => number;
   addClientGroup: (g: Omit<ClientGroup, 'id' | 'createdAt'>) => ClientGroup;
   updateClientGroup: (id: string, updated: Partial<ClientGroup>) => void;
   deleteClientGroup: (id: string) => void;
@@ -452,7 +469,8 @@ export interface ErpContextType {
   purchaseInvoices: PurchaseInvoice[];
   addSupplier: (s: Omit<Supplier, 'id' | 'createdAt' | 'totalPurchased' | 'totalPaid' | 'balanceDue'>) => Supplier;
   updateSupplier: (id: string, updated: Partial<Supplier>) => void;
-  deleteSupplier: (id: string) => void;
+  deleteSupplier: (id: string) => EntityDeleteResult;
+  getSupplierTransactionsCount: (id: string) => number;
   addSupplierGroup: (g: Omit<SupplierGroup, 'id' | 'createdAt'>) => SupplierGroup;
   updateSupplierGroup: (id: string, updated: Partial<SupplierGroup>) => void;
   deleteSupplierGroup: (id: string) => void;
@@ -472,6 +490,24 @@ export interface ErpContextType {
     }
   ) => PaymentEntry | undefined;
   convertPurchaseOrderToInvoice: (orderId: string) => PurchaseInvoice | undefined;
+  purchaseInvoiceModalOpen: boolean;
+  purchaseInvoiceModalDocType: PurchaseDocumentType;
+  purchaseInvoicePreselectedSupplierId: string;
+  purchaseInvoiceStartAsReturn: boolean;
+  purchaseInvoiceReturnTarget: PurchaseInvoice | null;
+  editingPurchaseInvoice: PurchaseInvoice | null;
+  openPurchaseInvoiceModal: (
+    bill: PurchaseInvoice | null,
+    options?: {
+      docType?: PurchaseDocumentType;
+      preselectedSupplierId?: string;
+      startAsReturn?: boolean;
+      returnAgainst?: PurchaseInvoice;
+    }
+  ) => void;
+  closePurchaseInvoiceModal: () => void;
+  focusedBuyingBillId: string | null;
+  setFocusedBuyingBillId: (id: string | null) => void;
 
   // Stock
   inventory: InventoryItem[];
@@ -479,7 +515,7 @@ export interface ErpContextType {
   stockEntries: StockEntry[];
   addInventoryItem: (item: Omit<InventoryItem, 'id'>) => InventoryItem;
   updateInventoryItem: (id: string, updated: Partial<InventoryItem>) => void;
-  deleteInventoryItem: (id: string) => void;
+  deleteInventoryItem: (id: string) => EntityDeleteResult;
   adjustStock: (id: string, delta: number, warehouseId?: string) => void;
   addStockEntry: (
     entry: Omit<StockEntry, 'id' | 'entryNumber' | 'createdAt' | 'companyId'> & {
@@ -503,7 +539,7 @@ export interface ErpContextType {
   deleteStockReconciliation: (id: string) => { ok: boolean; reason?: 'must_cancel_first' | 'no_permission' };
   addWarehouse: (wh: Omit<Warehouse, 'id'>) => Warehouse;
   updateWarehouse: (id: string, updated: Partial<Warehouse>) => void;
-  deleteWarehouse: (id: string) => void;
+  deleteWarehouse: (id: string) => EntityDeleteResult;
   itemGroups: ItemGroup[];
   addItemGroup: (group: Omit<ItemGroup, 'id' | 'createdAt'>) => ItemGroup;
   updateItemGroup: (id: string, updated: Partial<ItemGroup>) => void;
@@ -552,7 +588,10 @@ export interface ErpContextType {
   confirmJournalEntry: (id: string) => void;
   cancelJournalEntry: (id: string) => void;
   deleteJournalEntry: (id: string) => { ok: boolean; reason?: 'must_cancel_first' | 'no_permission' };
-  addPaymentEntry: (entry: Omit<PaymentEntry, 'id' | 'createdAt'>) => PaymentEntry;
+  addPaymentEntry: (
+    entry: Omit<PaymentEntry, 'id' | 'createdAt'>,
+    options?: { skipPartySync?: boolean }
+  ) => PaymentEntry;
   updatePaymentEntry: (id: string, updated: Partial<PaymentEntry>) => void;
   confirmPaymentEntry: (id: string) => void;
   deletePaymentEntry: (id: string) => { ok: boolean; reason?: 'must_cancel_first' | 'no_permission' };
@@ -566,6 +605,33 @@ export interface ErpContextType {
   updateExpense: (id: string, updated: Partial<Expense>) => void;
   deleteExpense: (id: string) => void;
 
+  // Custody / Petty Cash (العهدة)
+  custodies: CustodyRecord[];
+  addCustody: (
+    custody: Omit<CustodyRecord, 'id' | 'createdAt' | 'companyId' | 'transactions' | 'status'> & {
+      initialAmount?: number;
+      initialDescription?: string;
+      initialRef?: string;
+      autoConfirm?: boolean;
+    }
+  ) => CustodyRecord;
+  updateCustody: (id: string, updated: Partial<CustodyRecord>) => void;
+  returnAssetCustody: (custodyId: string, returnedDate?: string, returnedNotes?: string) => void;
+  deleteCustody: (id: string) => { ok: boolean; reason?: 'has_confirmed_tx' | 'no_permission' };
+  addCustodyTransaction: (
+    custodyId: string,
+    tx: Omit<CustodyTransaction, 'id' | 'custodyId' | 'createdAt' | 'companyId'>
+  ) => CustodyTransaction | null;
+  updateCustodyTransaction: (
+    custodyId: string,
+    txId: string,
+    updated: Partial<CustodyTransaction>
+  ) => void;
+  confirmCustodyTransaction: (custodyId: string, txId: string) => void;
+  cancelCustodyTransaction: (custodyId: string, txId: string) => void;
+  deleteCustodyTransaction: (custodyId: string, txId: string) => void;
+  ensureCustodyAccount: () => AccountNode;
+
   // Fixed Assets
   fixedAssets: FixedAsset[];
   addFixedAsset: (
@@ -573,7 +639,7 @@ export interface ErpContextType {
     options?: { syncAccountBalance?: boolean }
   ) => FixedAsset;
   updateFixedAsset: (id: string, updated: Partial<FixedAsset>) => void;
-  deleteFixedAsset: (id: string) => void;
+  deleteFixedAsset: (id: string) => EntityDeleteResult;
   assetCategories: AssetCategoryMaster[];
   addAssetCategory: (
     cat: Omit<AssetCategoryMaster, 'id' | 'createdAt' | 'companyId'> & { companyId?: string }
@@ -586,7 +652,8 @@ export interface ErpContextType {
   employees: Employee[];
   addEmployee: (emp: Omit<Employee, 'id'>) => Employee;
   updateEmployee: (id: string, updated: Partial<Employee>) => void;
-  deleteEmployee: (id: string) => void;
+  deleteEmployee: (id: string) => EntityDeleteResult;
+  getEmployeeTransactionsCount: (id: string) => number;
   setEmployeeAttendance: (empId: string, status: Employee['todayStatus']) => void;
   hrDepartments: HrDepartment[];
   addHrDepartment: (dept: Omit<HrDepartment, 'id' | 'createdAt'>) => HrDepartment;
@@ -978,6 +1045,7 @@ export interface ErpContextType {
   addDocTypeCustomField: (docType: BuildDocTypeKey, field: Omit<DocTypeCustomField, 'id'>) => DocTypeCustomField;
   updateDocTypeCustomField: (docType: BuildDocTypeKey, fieldId: string, updated: Partial<DocTypeCustomField>) => void;
   deleteDocTypeCustomField: (docType: BuildDocTypeKey, fieldId: string) => void;
+  updateDocTypeSectionTitle: (docType: BuildDocTypeKey, titleAr: string, titleEn?: string) => void;
   customReports: CustomReportDefinition[];
   addCustomReport: (rep: Omit<CustomReportDefinition, 'id' | 'createdAt' | 'companyId'>) => CustomReportDefinition;
   updateCustomReport: (id: string, updated: Partial<CustomReportDefinition>) => void;

@@ -1,24 +1,23 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import { useErp, NavTab } from '../context/ErpContext';
-import { getDomainLabel } from '../utils/companyDomains';
 import { CustomReportsSection } from './Common/CustomReportsSection';
 import {
-  TrendingUp,
-  Wallet,
+  buildBankBalanceSeries,
+  buildMonthlyCashFlowSeries,
+  DashboardTimeframe
+} from '../modules/dashboard/dashboardAnalytics';
+import {
+  BankBalanceChartCard,
+  ProfitLossChartCard
+} from '../modules/dashboard/InteractiveCharts';
+import {
   AlertTriangle,
-  Clock,
+  ArrowUpLeft,
   ArrowUpRight,
-  FileText,
+  Filter,
   Package,
-  ShoppingBag,
-  BookOpen,
-  Building2,
-  GitFork,
-  Boxes,
-  ArrowRightLeft,
-  Users,
-  Landmark,
-  Stethoscope
+  Plus,
+  RefreshCw
 } from 'lucide-react';
 
 export const Dashboard: React.FC = () => {
@@ -26,267 +25,457 @@ export const Dashboard: React.FC = () => {
     stats,
     formatCurrency,
     invoices,
+    purchaseInvoices,
+    paymentEntries,
+    expenses,
+    clients,
+    suppliers,
     inventory,
-    receptionBookings,
+    chartOfAccounts,
+    projectTasks,
+    users,
     activityLogs,
-    activeCompany,
-    allowedCompanies,
-    settings,
     setActiveTab,
-    openCompaniesDirectory,
+    setSellingSubTab,
+    setBuyingSubTab,
+    setStockSubTab,
+    setAccountingSubTab,
+    setProjectsSubTab,
     openInvoiceModal,
     setPreviewInvoice,
-    getCompanyConnections,
     hasPermission,
     isModuleEnabledForCompany,
     language
   } = useErp();
 
   const isAr = language === 'ar';
+  const ShortcutArrow = isAr ? ArrowUpLeft : ArrowUpRight;
 
-  const recentInvoices = invoices.filter(i => i.type === 'invoice').slice(0, 5);
-  const lowStockItems = inventory.filter(i => i.type !== 'service' && i.stockQuantity <= i.minStockAlert);
-  const overdueInvoices = invoices.filter(i => i.status === 'overdue');
-  const connections = getCompanyConnections(activeCompany.id);
+  const [timeframe, setTimeframe] = useState<DashboardTimeframe>('6m');
+  const [bankInterval, setBankInterval] = useState<'monthly' | 'quarterly'>('monthly');
+  const [invoiceListMode, setInvoiceListMode] = useState<'overdue' | 'unpaid'>('overdue');
+  const [todoFilterMode, setTodoFilterMode] = useState<'open' | 'high'>('open');
 
-  const monthlyData = [
-    { monthAr: 'أكتوبر', monthEn: 'Oct', revenue: 65000, expenses: 38000 },
-    { monthAr: 'نوفمبر', monthEn: 'Nov', revenue: 78000, expenses: 42000 },
-    { monthAr: 'ديسمبر', monthEn: 'Dec', revenue: 92000, expenses: 51000 },
-    { monthAr: 'يناير', monthEn: 'Jan', revenue: 84000, expenses: 46000 },
-    { monthAr: 'فبراير', monthEn: 'Feb', revenue: 112000, expenses: 69000 },
-    { monthAr: 'مارس (الحالي)', monthEn: 'Mar (Current)', revenue: stats.totalRevenue, expenses: stats.totalExpenses }
-  ];
+  const lowStockItems = useMemo(
+    () => inventory.filter(i => i.type !== 'service' && i.stockQuantity <= i.minStockAlert),
+    [inventory]
+  );
+  const overdueInvoices = useMemo(
+    () => invoices.filter(i => i.type === 'invoice' && i.status === 'overdue'),
+    [invoices]
+  );
 
-  const maxVal = Math.max(...monthlyData.map(d => Math.max(d.revenue, d.expenses)), 120000);
+  const unpaidInvoices = useMemo(
+    () =>
+      invoices.filter(
+        i =>
+          i.type === 'invoice' &&
+          (i.status === 'overdue' ||
+            i.status === 'partial' ||
+            i.status === 'sent' ||
+            i.status === 'submitted')
+      ),
+    [invoices]
+  );
 
-  const getStatusLabel = (status: string) => {
-    switch (status) {
-      case 'paid':
-        return <span className="text-emerald-700 dark:text-emerald-400 font-semibold text-xs">{isAr ? 'مسددة بالكامل' : 'Paid'}</span>;
-      case 'partial':
-        return <span className="text-amber-700 dark:text-amber-400 font-semibold text-xs">{isAr ? 'مسددة جزئياً' : 'Partial'}</span>;
-      case 'overdue':
-        return <span className="text-rose-700 dark:text-rose-400 font-semibold text-xs">{isAr ? 'متأخرة السداد' : 'Overdue'}</span>;
-      default:
-        return <span className="text-slate-600 dark:text-slate-400 font-semibold text-xs">{isAr ? 'معلقة' : 'Pending'}</span>;
-    }
-  };
+  const displayedInvoices = useMemo(
+    () => (invoiceListMode === 'overdue' ? overdueInvoices : unpaidInvoices).slice(0, 6),
+    [invoiceListMode, overdueInvoices, unpaidInvoices]
+  );
+
+  const openTodos = useMemo(() => {
+    const active = projectTasks.filter(t => t.status === 'pending' || t.status === 'in_progress');
+    return (todoFilterMode === 'high' ? active.filter(t => t.priority === 'high') : active).slice(
+      0,
+      6
+    );
+  }, [projectTasks, todoFilterMode]);
+
+  const cashFlowSeries = useMemo(
+    () =>
+      buildMonthlyCashFlowSeries({
+        invoices,
+        purchaseInvoices,
+        paymentEntries,
+        expenses,
+        timeframe
+      }),
+    [invoices, purchaseInvoices, paymentEntries, expenses, timeframe]
+  );
+
+  const bankSeriesData = useMemo(
+    () =>
+      buildBankBalanceSeries({
+        paymentEntries,
+        invoices,
+        purchaseInvoices,
+        expenses,
+        chartOfAccounts,
+        timeframe,
+        interval: bankInterval
+      }),
+    [paymentEntries, invoices, purchaseInvoices, expenses, chartOfAccounts, timeframe, bankInterval]
+  );
+
+  const paymentsMadeTotal = useMemo(() => {
+    const payEntriesSum = paymentEntries
+      .filter(p => p.type === 'pay' && p.status !== 'draft' && p.status !== 'cancelled')
+      .reduce((s, p) => s + (Number(p.amount) || 0), 0);
+    return payEntriesSum > 0 ? payEntriesSum : stats.totalPurchasesPaid + stats.totalExpenses;
+  }, [paymentEntries, stats.totalPurchasesPaid, stats.totalExpenses]);
+
+  const ordersToDeliverCount = useMemo(
+    () =>
+      invoices.filter(
+        i => i.type === 'sales_order' && i.status !== 'cancelled' && i.status !== 'paid'
+      ).length,
+    [invoices]
+  );
+
+  const ordersToBillCount = useMemo(
+    () =>
+      invoices.filter(
+        i =>
+          (i.type === 'sales_order' || i.type === 'quote') &&
+          i.status !== 'cancelled' &&
+          i.status !== 'paid'
+      ).length,
+    [invoices]
+  );
+
+  const purchasesToReceiveCount = useMemo(
+    () =>
+      purchaseInvoices.filter(
+        b => b.docType === 'purchase_order' && b.status !== 'cancelled' && b.status !== 'paid'
+      ).length,
+    [purchaseInvoices]
+  );
+
+  const purchasesToBillCount = useMemo(
+    () =>
+      purchaseInvoices.filter(
+        b =>
+          b.status !== 'cancelled' &&
+          b.status !== 'paid' &&
+          (b.docType === 'purchase_order' || (b.amountPaid || 0) < (b.grandTotal || 0))
+      ).length,
+    [purchaseInvoices]
+  );
+
+  const activeUsersCount = useMemo(
+    () => users.filter(u => u.status === 'active').length,
+    [users]
+  );
+
+  const totalAlertsCount = overdueInvoices.length + lowStockItems.length;
 
   const shortcuts: {
     id: string;
     labelAr: string;
     labelEn: string;
-    count?: number;
-    icon: React.ElementType;
     visible: boolean;
     onClick: () => void;
   }[] = [
     {
-      id: 'sc-new-inv',
+      id: 'new-sales-inv',
       labelAr: 'فاتورة مبيعات جديدة',
       labelEn: 'New Sales Invoice',
-      count: connections.invoices,
-      icon: FileText,
       visible: isModuleEnabledForCompany('selling') && hasPermission('selling', 'create'),
       onClick: () => openInvoiceModal('invoice')
     },
     {
-      id: 'sc-healthcare',
-      labelAr: 'حجوزات الاستقبال والعيادات',
-      labelEn: 'Reception & Clinics',
-      count: receptionBookings.length,
-      icon: Stethoscope,
-      visible: isModuleEnabledForCompany('healthcare') && hasPermission('healthcare', 'view'),
-      onClick: () => setActiveTab('healthcare')
-    },
-    {
-      id: 'sc-buy',
-      labelAr: 'فواتير المشتريات',
-      labelEn: 'Purchase Bills',
-      count: connections.purchaseInvoices,
-      icon: ShoppingBag,
+      id: 'new-purchase-inv',
+      labelAr: 'فاتورة شراء جديدة',
+      labelEn: 'New Purchase Invoice',
       visible: isModuleEnabledForCompany('buying') && hasPermission('buying', 'view'),
-      onClick: () => setActiveTab('buying')
+      onClick: () => {
+        setBuyingSubTab('invoices');
+        setActiveTab('buying');
+      }
     },
     {
-      id: 'sc-stock',
-      labelAr: 'قيود وأرصدة المخزون',
-      labelEn: 'Stock Entries',
-      count: connections.stockEntries,
-      icon: ArrowRightLeft,
+      id: 'new-payment-entry',
+      labelAr: 'سند قبض أو دفع جديد',
+      labelEn: 'New Payment Entry',
+      visible: isModuleEnabledForCompany('accounting') && hasPermission('accounting', 'view'),
+      onClick: () => {
+        setAccountingSubTab('payments');
+        setActiveTab('accounting');
+      }
+    },
+    {
+      id: 'new-journal-entry',
+      labelAr: 'قيد يومية جديد',
+      labelEn: 'New Journal Entry',
+      visible: isModuleEnabledForCompany('accounting') && hasPermission('accounting', 'view'),
+      onClick: () => {
+        setAccountingSubTab('journals');
+        setActiveTab('accounting');
+      }
+    },
+    {
+      id: 'new-customer',
+      labelAr: 'عميل جديد',
+      labelEn: 'New Customer',
+      visible: isModuleEnabledForCompany('selling') && hasPermission('selling', 'view'),
+      onClick: () => {
+        setSellingSubTab('clients');
+        setActiveTab('selling');
+      }
+    },
+    {
+      id: 'new-item',
+      labelAr: 'صنف جديد',
+      labelEn: 'New Item',
       visible: isModuleEnabledForCompany('stock') && hasPermission('stock', 'view'),
-      onClick: () => setActiveTab('stock')
-    },
-    {
-      id: 'sc-jv',
-      labelAr: 'القيود والمحاسبة',
-      labelEn: 'Journal & GL',
-      count: connections.journalEntries,
-      icon: BookOpen,
-      visible: isModuleEnabledForCompany('accounting') && hasPermission('accounting', 'view'),
-      onClick: () => setActiveTab('accounting')
-    },
-    {
-      id: 'sc-company',
-      labelAr: 'الشركات والفروع والحسابات الافتراضية',
-      labelEn: 'Companies, Branches & Defaults',
-      count: allowedCompanies.length,
-      icon: GitFork,
-      visible: isModuleEnabledForCompany('accounting') && hasPermission('accounting', 'view'),
-      onClick: () => openCompaniesDirectory(activeCompany.id)
+      onClick: () => {
+        setStockSubTab('catalog');
+        setActiveTab('stock');
+      }
     }
   ];
 
-  const masterColumns: {
-    titleAr: string;
-    titleEn: string;
-    icon: React.ElementType;
-    links: { labelAr: string; labelEn: string; count: number; tab: NavTab; onClick?: () => void }[];
+  const visibleShortcuts = shortcuts.filter(s => s.visible);
+
+  const kpiCards: {
+    id: string;
+    labelAr: string;
+    labelEn: string;
+    value: string | number;
+    visible: boolean;
+    onClick: () => void;
   }[] = [
+    // Row 1: Financial Amounts
     {
-      titleAr: 'المحاسبة والمالية',
-      titleEn: 'Accounting',
-      icon: Landmark,
-      links: [
-        { labelAr: 'شجرة الحسابات', labelEn: 'Chart of Accounts', count: connections.accounts, tab: 'accounting' },
-        { labelAr: 'مراكز التكلفة', labelEn: 'Cost Centers', count: connections.costCenters, tab: 'accounting' },
-        { labelAr: 'قيود اليومية', labelEn: 'Journal Entries', count: connections.journalEntries, tab: 'accounting' },
-        { labelAr: 'سندات القبض والصرف', labelEn: 'Payment Entries', count: connections.paymentEntries, tab: 'accounting' }
-      ]
-    },
-    {
-      titleAr: 'المبيعات والمشتريات',
-      titleEn: 'Selling & Buying',
-      icon: ShoppingBag,
-      links: [
-        { labelAr: 'العملاء', labelEn: 'Customers', count: connections.clients, tab: 'selling' },
-        { labelAr: 'فواتير وعروض المبيعات', labelEn: 'Sales Invoices', count: connections.invoices, tab: 'selling' },
-        { labelAr: 'الموردون', labelEn: 'Suppliers', count: connections.suppliers, tab: 'buying' },
-        { labelAr: 'فواتير الشراء', labelEn: 'Purchase Invoices', count: connections.purchaseInvoices, tab: 'buying' }
-      ]
-    },
-    {
-      titleAr: 'المخزون والأصول',
-      titleEn: 'Stock & Assets',
-      icon: Boxes,
-      links: [
-        { labelAr: 'الأصناف والمنتجات', labelEn: 'Items', count: inventory.length, tab: 'stock' },
-        { labelAr: 'المستودعات', labelEn: 'Warehouses', count: connections.warehouses, tab: 'stock' },
-        { labelAr: 'قيود المخزون', labelEn: 'Stock Entries', count: connections.stockEntries, tab: 'stock' },
-        { labelAr: 'الأصول الثابتة', labelEn: 'Fixed Assets', count: connections.fixedAssets, tab: 'accounting' }
-      ]
-    },
-    {
-      titleAr: 'الشركة والموارد',
-      titleEn: 'Organization & HR',
-      icon: Users,
-      links: [
-        { labelAr: 'الموظفون والحضور', labelEn: 'Employees', count: connections.employees, tab: 'hr' },
-        { labelAr: 'حجوزات الاستقبال', labelEn: 'Healthcare Reception', count: receptionBookings.length, tab: 'healthcare' },
-        { labelAr: 'المشاريع والعقود', labelEn: 'Projects', count: connections.projects, tab: 'projects' },
-        {
-          labelAr: 'الشركات والفروع',
-          labelEn: 'Companies & Branches',
-          count: allowedCompanies.length,
-          tab: 'accounting',
-          onClick: () => openCompaniesDirectory()
+      id: 'sales-invoiced',
+      labelAr: 'فواتير المبيعات',
+      labelEn: 'Sales Invoiced',
+      value: formatCurrency(stats.totalRevenue),
+      visible: isModuleEnabledForCompany('selling'),
+      onClick: () => {
+        if (hasPermission('selling', 'view')) {
+          setSellingSubTab('invoices');
+          setActiveTab('selling');
         }
-      ]
+      }
+    },
+    {
+      id: 'payments-received',
+      labelAr: 'المدفوعات المستلمة',
+      labelEn: 'Payments Received',
+      value: formatCurrency(stats.totalCollected),
+      visible: isModuleEnabledForCompany('accounting') || isModuleEnabledForCompany('selling'),
+      onClick: () => {
+        if (hasPermission('accounting', 'view')) {
+          setAccountingSubTab('payments');
+          setActiveTab('accounting');
+        }
+      }
+    },
+    {
+      id: 'purchases-billed',
+      labelAr: 'فواتير المشتريات',
+      labelEn: 'Purchases Billed',
+      value: formatCurrency(stats.totalPurchases),
+      visible: isModuleEnabledForCompany('buying'),
+      onClick: () => {
+        if (hasPermission('buying', 'view')) {
+          setBuyingSubTab('invoices');
+          setActiveTab('buying');
+        }
+      }
+    },
+    {
+      id: 'payments-made',
+      labelAr: 'المدفوعات الصادرة',
+      labelEn: 'Payments Made',
+      value: formatCurrency(paymentsMadeTotal),
+      visible: isModuleEnabledForCompany('accounting') || isModuleEnabledForCompany('buying'),
+      onClick: () => {
+        if (hasPermission('accounting', 'view')) {
+          setAccountingSubTab('payments');
+          setActiveTab('accounting');
+        }
+      }
+    },
+    // Row 2: Fulfillment & Orders Counters
+    {
+      id: 'orders-to-deliver',
+      labelAr: 'أوامر للتسليم',
+      labelEn: 'Orders to Deliver',
+      value: ordersToDeliverCount,
+      visible: isModuleEnabledForCompany('selling'),
+      onClick: () => {
+        if (hasPermission('selling', 'view')) {
+          setSellingSubTab('orders');
+          setActiveTab('selling');
+        }
+      }
+    },
+    {
+      id: 'orders-to-bill',
+      labelAr: 'أوامر للفوترة',
+      labelEn: 'Orders to Bill',
+      value: ordersToBillCount,
+      visible: isModuleEnabledForCompany('selling'),
+      onClick: () => {
+        if (hasPermission('selling', 'view')) {
+          setSellingSubTab('orders');
+          setActiveTab('selling');
+        }
+      }
+    },
+    {
+      id: 'purchases-to-receive',
+      labelAr: 'مشتريات للاستلام',
+      labelEn: 'Purchases to Receive',
+      value: purchasesToReceiveCount,
+      visible: isModuleEnabledForCompany('buying'),
+      onClick: () => {
+        if (hasPermission('buying', 'view')) {
+          setBuyingSubTab('orders');
+          setActiveTab('buying');
+        }
+      }
+    },
+    {
+      id: 'purchases-to-bill',
+      labelAr: 'مشتريات للفوترة',
+      labelEn: 'Purchases to Bill',
+      value: purchasesToBillCount,
+      visible: isModuleEnabledForCompany('buying'),
+      onClick: () => {
+        if (hasPermission('buying', 'view')) {
+          setBuyingSubTab('invoices');
+          setActiveTab('buying');
+        }
+      }
+    },
+    // Row 3: Masters & Stock Valuation
+    {
+      id: 'active-customers',
+      labelAr: 'العملاء النشطون',
+      labelEn: 'Active Customers',
+      value: clients.length,
+      visible: isModuleEnabledForCompany('selling'),
+      onClick: () => {
+        if (hasPermission('selling', 'view')) {
+          setSellingSubTab('clients');
+          setActiveTab('selling');
+        }
+      }
+    },
+    {
+      id: 'active-suppliers',
+      labelAr: 'الموردون النشطون',
+      labelEn: 'Active Suppliers',
+      value: suppliers.length,
+      visible: isModuleEnabledForCompany('buying'),
+      onClick: () => {
+        if (hasPermission('buying', 'view')) {
+          setBuyingSubTab('suppliers');
+          setActiveTab('buying');
+        }
+      }
+    },
+    {
+      id: 'active-items',
+      labelAr: 'إجمالي الأصناف النشطة',
+      labelEn: 'Total Active Items',
+      value: inventory.length,
+      visible: isModuleEnabledForCompany('stock'),
+      onClick: () => {
+        if (hasPermission('stock', 'view')) {
+          setStockSubTab('catalog');
+          setActiveTab('stock');
+        }
+      }
+    },
+    {
+      id: 'stock-value',
+      labelAr: 'إجمالي قيمة المخزون',
+      labelEn: 'Total Stock Value',
+      value: formatCurrency(stats.stockValuation),
+      visible: isModuleEnabledForCompany('stock'),
+      onClick: () => {
+        if (hasPermission('stock', 'view')) {
+          setStockSubTab('balance');
+          setActiveTab('stock');
+        }
+      }
     }
   ];
+
+  const visibleKpiCards = kpiCards.filter(c => c.visible);
+
+  const navigateModule = (tab: NavTab) => {
+    if (isModuleEnabledForCompany(tab) && hasPermission(tab, 'view')) {
+      setActiveTab(tab);
+    }
+  };
 
   return (
-    <div className="space-y-6">
-      {/* ERPNext Active Company Context Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="w-9 h-9 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
-            <Building2 className="w-4 h-4" />
-          </div>
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-sm font-bold text-slate-900 dark:text-white truncate">
-                {isAr ? settings.name : settings.nameEn || settings.name}
-              </h2>
-            </div>
-            <div className="flex flex-wrap items-center gap-x-2 text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-              {settings.domain && <span>{getDomainLabel(settings.domain, isAr)}</span>}
-              {settings.domain && <span aria-hidden="true">·</span>}
-              <span className="font-mono tabular-nums">
-                {isAr ? 'السنة المالية:' : 'Fiscal Year:'} {settings.fiscalYear}
-              </span>
-              <span aria-hidden="true">·</span>
-              <span className="font-mono tabular-nums">
-                {settings.currency} (%{settings.taxRate})
-              </span>
-            </div>
-          </div>
-        </div>
-
-        {isModuleEnabledForCompany('accounting') && hasPermission('accounting', 'view') && (
-          <button
-            type="button"
-            onClick={() => openCompaniesDirectory(activeCompany.id)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:border-indigo-400 text-xs font-semibold text-slate-700 dark:text-slate-200 transition-colors shrink-0"
-          >
-            <span>{isAr ? 'ملف الشركة والحسابات الافتراضية' : 'Company Profile & Defaults'}</span>
-            <ArrowUpRight className="w-3.5 h-3.5 text-slate-400" />
-          </button>
-        )}
-      </div>
-
-      {/* Urgent Alerts */}
+    <div className="space-y-4">
+      {/* Urgent Action Alerts (conditional: shown when overdue invoices or low stock exist) */}
       {((isModuleEnabledForCompany('selling') && overdueInvoices.length > 0) ||
         (isModuleEnabledForCompany('stock') && lowStockItems.length > 0)) && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           {isModuleEnabledForCompany('selling') && overdueInvoices.length > 0 && (
-            <div className="flex items-center justify-between p-3.5 bg-rose-50/70 dark:bg-rose-950/20 border border-rose-200 dark:border-rose-900/40 rounded-xl text-xs">
-              <div className="flex items-center gap-3">
+            <div className="flex items-center justify-between gap-3 px-4 py-3 bg-rose-50/70 dark:bg-rose-950/20 border border-rose-200 dark:border-rose-900/40 rounded-xl text-xs">
+              <div className="flex items-center gap-3 min-w-0">
                 <AlertTriangle className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0" />
-                <div>
-                  <p className="font-semibold text-rose-900 dark:text-rose-200">
+                <div className="min-w-0">
+                  <p className="font-semibold text-rose-900 dark:text-rose-200 truncate">
                     {isAr
                       ? `يوجد ${overdueInvoices.length} فاتورة متأخرة السداد`
-                      : `${overdueInvoices.length} overdue invoices require attention`}
+                      : `${overdueInvoices.length} overdue sales invoices`}
                   </p>
-                  <p className="text-rose-700 dark:text-rose-400">
-                    {isAr ? 'يرجى مراجعة العملاء لتسوية المبالغ المعلقة' : 'Review receivables with accounts'}
+                  <p className="text-rose-700 dark:text-rose-400 truncate">
+                    {isAr
+                      ? 'يرجى مراجعة العملاء لتسوية المبالغ المعلقة'
+                      : 'Review customers to settle pending balances'}
                   </p>
                 </div>
               </div>
-              {isModuleEnabledForCompany('selling') && hasPermission('selling', 'view') && (
+              {hasPermission('selling', 'view') && (
                 <button
-                  onClick={() => setActiveTab('selling')}
-                  className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-medium text-xs transition-colors shrink-0"
+                  type="button"
+                  onClick={() => {
+                    setSellingSubTab('invoices');
+                    setActiveTab('selling');
+                  }}
+                  className="px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold text-xs transition-colors whitespace-nowrap shrink-0"
                 >
-                  {isAr ? 'عرض المبيعات' : 'View Invoices'}
+                  {isAr ? 'عرض المبيعات' : 'View Sales'}
                 </button>
               )}
             </div>
           )}
 
-          {lowStockItems.length > 0 && isModuleEnabledForCompany('stock') && (
-            <div className="flex items-center justify-between p-3.5 bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900/40 rounded-xl text-xs">
-              <div className="flex items-center gap-3">
+          {isModuleEnabledForCompany('stock') && lowStockItems.length > 0 && (
+            <div className="flex items-center justify-between gap-3 px-4 py-3 bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900/40 rounded-xl text-xs">
+              <div className="flex items-center gap-3 min-w-0">
                 <Package className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0" />
-                <div>
-                  <p className="font-semibold text-amber-900 dark:text-amber-200">
+                <div className="min-w-0">
+                  <p className="font-semibold text-amber-900 dark:text-amber-200 truncate">
                     {isAr
                       ? `${lowStockItems.length} عناصر وصلت للحد الأدنى للمخزون`
-                      : `${lowStockItems.length} products reached low stock threshold`}
+                      : `${lowStockItems.length} items reached minimum stock`}
                   </p>
-                  <p className="text-amber-700 dark:text-amber-400">
-                    {isAr ? 'قم بإصدار أوامر شراء وتوريد لتفادي النقص' : 'Issue purchase orders to avoid stockout'}
+                  <p className="text-amber-700 dark:text-amber-400 truncate">
+                    {isAr
+                      ? 'قم بإصدار أوامر شراء وتوريد لتفادي النقص'
+                      : 'Issue purchase orders to avoid stockouts'}
                   </p>
                 </div>
               </div>
               {hasPermission('stock', 'view') && (
                 <button
+                  type="button"
                   onClick={() => setActiveTab('stock')}
-                  className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-medium text-xs transition-colors shrink-0"
+                  className="px-3.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold text-xs transition-colors whitespace-nowrap shrink-0"
                 >
-                  {isAr ? 'إدارة المخزون' : 'View Inventory'}
+                  {isAr ? 'إدارة المخزون' : 'Manage Stock'}
                 </button>
               )}
             </div>
@@ -294,295 +483,380 @@ export const Dashboard: React.FC = () => {
         </div>
       )}
 
-      {/* ERPNext "Your Shortcuts" Section */}
-      <div className="space-y-2.5">
-        <h3 className="text-xs font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wide">
-          {isAr ? 'اختصاراتك السريعة (Your Shortcuts)' : 'Your Shortcuts'}
-        </h3>
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-          {shortcuts
-            .filter(s => s.visible)
-            .map(sc => {
-              const Icon = sc.icon;
-              return (
-                <button
-                  key={sc.id}
-                  type="button"
-                  onClick={sc.onClick}
-                  className="flex items-center justify-between gap-2 p-3.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-indigo-400 dark:hover:border-indigo-600 rounded-xl text-start transition-colors group"
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <Icon className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
-                    <span className="text-xs font-semibold text-slate-800 dark:text-slate-200 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 truncate">
-                      {isAr ? sc.labelAr : sc.labelEn}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1 shrink-0">
-                    {sc.count !== undefined && (
-                      <span className="font-mono text-[11px] font-semibold text-slate-400 tabular-nums">
-                        {sc.count}
-                      </span>
-                    )}
-                    <ArrowUpRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-indigo-500" />
-                  </div>
-                </button>
-              );
-            })}
-        </div>
-      </div>
-
-      {/* Primary KPI Number Cards */}
-      {(isModuleEnabledForCompany('selling') ||
-        isModuleEnabledForCompany('buying') ||
-        isModuleEnabledForCompany('accounting')) && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {isModuleEnabledForCompany('selling') && (
-            <div className="p-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">
-              <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs">
-                <span>{isAr ? 'إجمالي المبيعات' : 'Total Revenue'}</span>
-                <TrendingUp className="w-4 h-4 text-emerald-500" />
-              </div>
-              <div className="mt-3">
-                <span className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white tabular-nums font-mono">
-                  {formatCurrency(stats.totalRevenue)}
-                </span>
-              </div>
-              <div className="mt-2 text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-                <span className="text-emerald-600 dark:text-emerald-400 font-medium tabular-nums">
-                  {formatCurrency(stats.totalCollected)} {isAr ? 'محصّل فعلي' : 'collected'}
-                </span>
-              </div>
-            </div>
-          )}
-
-          {isModuleEnabledForCompany('selling') && (
-            <div className="p-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">
-              <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs">
-                <span>{isAr ? 'مستحقات العملاء (المدينون)' : 'Accounts Receivable'}</span>
-                <Clock className="w-4 h-4 text-amber-500" />
-              </div>
-              <div className="mt-3">
-                <span className="text-2xl font-bold tracking-tight text-amber-600 dark:text-amber-400 tabular-nums font-mono">
-                  {formatCurrency(stats.outstandingReceivables)}
-                </span>
-              </div>
-              <div className="mt-2 text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-                <span>{isAr ? 'فواتير غير مكتملة التحصيل' : 'pending client payments'}</span>
-              </div>
-            </div>
-          )}
-
-          {isModuleEnabledForCompany('buying') && (
-            <div className="p-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">
-              <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs">
-                <span>{isAr ? 'المشتريات' : 'Total Purchases'}</span>
-                <ShoppingBag className="w-4 h-4 text-sky-500" />
-              </div>
-              <div className="mt-3">
-                <span className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white tabular-nums font-mono">
-                  {formatCurrency(stats.totalPurchases)}
-                </span>
-              </div>
-              <div className="mt-2 text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-                <span className="text-rose-500 font-medium tabular-nums">
-                  {formatCurrency(stats.outstandingPayables)} {isAr ? 'مستحق للموردين' : 'due to vendors'}
-                </span>
-              </div>
-            </div>
-          )}
-
-          {isModuleEnabledForCompany('accounting') && (
-            <div className="p-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">
-              <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs">
-                <span>{isAr ? 'صافي السيولة النقدية' : 'Net Cash Position'}</span>
-                <Wallet className="w-4 h-4 text-indigo-500" />
-              </div>
-              <div className="mt-3">
-                <span
-                  className={`text-2xl font-bold tracking-tight tabular-nums font-mono ${
-                    stats.netProfit >= 0 ? 'text-indigo-600 dark:text-indigo-400' : 'text-rose-600 dark:text-rose-400'
-                  }`}
-                >
-                  {formatCurrency(stats.netProfit)}
-                </span>
-              </div>
-              <div className="mt-2 text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-                <span>{isAr ? 'المحصل نقداً ناقص المصروفات' : 'Cash in minus cash out'}</span>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* ERPNext Reports & Masters Grid */}
-      <div className="space-y-2.5">
-        <h3 className="text-xs font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wide">
-          {isAr ? 'التقارير والسجلات الرئيسية (Reports & Masters)' : 'Reports & Masters'}
-        </h3>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {masterColumns
-            .map(col => ({
-              ...col,
-              visibleLinks: col.links.filter(
-                link => isModuleEnabledForCompany(link.tab) && hasPermission(link.tab, 'view')
-              )
-            }))
-            .filter(col => col.visibleLinks.length > 0)
-            .map(col => {
-            const ColIcon = col.icon;
-            return (
-              <div
-                key={col.titleEn}
-                className="p-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl space-y-2.5"
-              >
-                <div className="flex items-center gap-2 pb-2 border-b border-slate-100 dark:border-slate-800">
-                  <ColIcon className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
-                  <h4 className="text-xs font-bold text-slate-900 dark:text-white">
-                    {isAr ? col.titleAr : col.titleEn}
-                  </h4>
-                </div>
-                <div className="space-y-1">
-                  {col.visibleLinks.map(link => (
-                    <button
-                      key={link.labelEn}
-                      type="button"
-                      onClick={() => (link.onClick ? link.onClick() : setActiveTab(link.tab))}
-                      className="w-full flex items-center justify-between px-2 py-1.5 rounded-lg text-xs text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors"
-                    >
-                      <span className="truncate">{isAr ? link.labelAr : link.labelEn}</span>
-                      <span className="font-mono text-[11px] text-slate-400 tabular-nums">{link.count}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Middle Section: Financial Chart & Activity Feed */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2 p-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">
-          <div className="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-slate-800">
-            <div>
-              <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-                {isAr ? 'حركة التدفق المالي (المبيعات مقابل المصروفات)' : 'Revenue vs. Expenses Flow'}
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                {isAr ? 'مقارنة شهرية منتظمة لحساب كفاءة التشغيل' : 'Monthly financial trajectory'}
-              </p>
-            </div>
-            <div className="flex items-center gap-4 text-xs font-medium">
-              <div className="flex items-center gap-1.5">
-                <span className="w-3 h-3 rounded-xs bg-indigo-600"></span>
-                <span className="text-slate-600 dark:text-slate-300">{isAr ? 'المبيعات' : 'Revenue'}</span>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <span className="w-3 h-3 rounded-xs bg-rose-400"></span>
-                <span className="text-slate-600 dark:text-slate-300">{isAr ? 'المصروفات' : 'Expenses'}</span>
-              </div>
-            </div>
-          </div>
-
-          <div className="mt-6 space-y-4">
-            {monthlyData.map((d, index) => (
-              <div key={index} className="space-y-1">
-                <div className="flex justify-between text-xs text-slate-600 dark:text-slate-400 font-medium">
-                  <span>{isAr ? d.monthAr : d.monthEn}</span>
-                  <div className="flex gap-4 tabular-nums font-mono">
-                    <span className="text-indigo-600 dark:text-indigo-400">{formatCurrency(d.revenue)}</span>
-                    <span className="text-rose-500">{formatCurrency(d.expenses)}</span>
-                  </div>
-                </div>
-                <div className="grid grid-cols-2 gap-2 h-4 bg-slate-100 dark:bg-slate-800 rounded-md p-0.5 overflow-hidden">
-                  <div
-                    className="bg-indigo-600 rounded-xs transition-all duration-300"
-                    style={{ width: `${Math.min(100, (d.revenue / maxVal) * 100)}%` }}
-                  />
-                  <div
-                    className="bg-rose-400 rounded-xs transition-all duration-300"
-                    style={{ width: `${Math.min(100, (d.expenses / maxVal) * 100)}%` }}
-                  />
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {/* Activity Feed */}
-        <div className="p-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">
-          <h2 className="text-sm font-bold text-slate-900 dark:text-white pb-3 border-b border-slate-100 dark:border-slate-800">
-            {isAr ? 'سجل العمليات الأخيرة' : 'Recent Activity'}
-          </h2>
-          <div className="mt-3 space-y-3">
-            {activityLogs.slice(0, 6).map(log => (
-              <div key={log.id} className="text-xs space-y-0.5 pb-2.5 border-b border-slate-100 dark:border-slate-800/60 last:border-b-0 last:pb-0">
-                <div className="flex items-center justify-between text-slate-500 dark:text-slate-400">
-                  <span className="font-semibold text-slate-800 dark:text-slate-200">{log.action}</span>
-                  <span className="text-[11px] font-mono">{log.timestamp}</span>
-                </div>
-                <p className="text-slate-600 dark:text-slate-400 line-clamp-1">{log.details}</p>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      {/* Bottom Section: Clickable Recent Invoices Table (No redundant Actions column) */}
-      {isModuleEnabledForCompany('selling') && hasPermission('selling', 'view') && (
-        <div className="p-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">
-          <div className="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-slate-800">
-            <div>
-              <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-                {isAr ? 'آخر فواتير المبيعات الصادرة' : 'Recent Sales Invoices'}
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                {isAr ? 'اضغط على أي فاتورة لفتح المعاينة والطباعة والتعديل مباشرة' : 'Click any invoice row to preview, print, or edit'}
-              </p>
-            </div>
+      {/* 1. Top Quick Shortcut Tiles (3x2 grid) */}
+      {visibleShortcuts.length > 0 && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          {visibleShortcuts.map(sc => (
             <button
-              onClick={() => setActiveTab('selling')}
-              className="flex items-center gap-1 text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:text-indigo-700"
+              key={sc.id}
+              type="button"
+              onClick={sc.onClick}
+              className="flex items-center justify-between gap-3 px-4 py-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 hover:bg-slate-50/60 dark:hover:bg-slate-800/40 rounded-lg text-xs font-medium text-slate-800 dark:text-slate-100 transition-colors"
             >
-              <span>{isAr ? 'عرض الكل' : 'View All'}</span>
-              <ArrowUpRight className="w-3.5 h-3.5" />
+              <span className="truncate">{isAr ? sc.labelAr : sc.labelEn}</span>
+              <ShortcutArrow className="w-3.5 h-3.5 text-slate-400 shrink-0" />
             </button>
-          </div>
-
-          <div className="mt-4 overflow-x-auto">
-            <table className="w-full text-xs text-start">
-              <thead>
-                <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
-                  <th className="py-2.5 px-3 text-start font-semibold">{isAr ? 'رقم الفاتورة' : 'Invoice #'}</th>
-                  <th className="py-2.5 px-3 text-start font-semibold">{isAr ? 'العميل' : 'Client'}</th>
-                  <th className="py-2.5 px-3 text-start font-semibold">{isAr ? 'تاريخ الاستحقاق' : 'Due Date'}</th>
-                  <th className="py-2.5 px-3 text-end font-semibold">{isAr ? 'الإجمالي' : 'Total'}</th>
-                  <th className="py-2.5 px-3 text-center font-semibold">{isAr ? 'الحالة' : 'Status'}</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
-                {recentInvoices.map(inv => (
-                  <tr
-                    key={inv.id}
-                    onClick={() => setPreviewInvoice(inv)}
-                    className="hover:bg-slate-50 dark:hover:bg-slate-800/40 cursor-pointer transition-colors"
-                  >
-                    <td className="py-3 px-3 font-mono font-semibold text-indigo-600 dark:text-indigo-400">
-                      {inv.number}
-                    </td>
-                    <td className="py-3 px-3 text-slate-800 dark:text-slate-200 font-medium">{inv.clientName}</td>
-                    <td className="py-3 px-3 text-slate-500 dark:text-slate-400 tabular-nums">{inv.dueDate}</td>
-                    <td className="py-3 px-3 text-end font-semibold font-mono text-slate-900 dark:text-white tabular-nums">
-                      {formatCurrency(inv.grandTotal)}
-                    </td>
-                    <td className="py-3 px-3 text-center">{getStatusLabel(inv.status)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          ))}
         </div>
       )}
+
+      {/* 2. Two Side-by-Side Interactive Charts: Profit & Loss + Bank Balance */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch">
+        <ProfitLossChartCard
+          series={cashFlowSeries}
+          formatCurrency={formatCurrency}
+          isAr={isAr}
+          onOpenReports={() => {
+            setAccountingSubTab('reports');
+            navigateModule('accounting');
+          }}
+          onCreateInvoice={
+            isModuleEnabledForCompany('selling') && hasPermission('selling', 'create')
+              ? () => openInvoiceModal('invoice')
+              : undefined
+          }
+        />
+
+        <BankBalanceChartCard
+          points={bankSeriesData.points}
+          currentCashBankBalance={bankSeriesData.currentCashBankBalance}
+          cashAccountCount={bankSeriesData.cashAccountCount}
+          timeframe={timeframe}
+          onTimeframeChange={setTimeframe}
+          interval={bankInterval}
+          onIntervalChange={setBankInterval}
+          formatCurrency={formatCurrency}
+          isAr={isAr}
+          onOpenAccounts={() => {
+            setAccountingSubTab('coa');
+            navigateModule('accounting');
+          }}
+          onCreatePayment={() => {
+            setAccountingSubTab('payments');
+            navigateModule('accounting');
+          }}
+        />
+      </div>
+
+      {/* 3. 4-Column Metric Grid (12 ERPNext-style Number Cards) */}
+      {visibleKpiCards.length > 0 && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+          {visibleKpiCards.map(card => (
+            <button
+              key={card.id}
+              type="button"
+              onClick={card.onClick}
+              className="text-start bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 rounded-xl p-4 transition-colors"
+            >
+              <p className="text-xs font-medium text-slate-500 dark:text-slate-400 truncate">
+                {isAr ? card.labelAr : card.labelEn}
+              </p>
+              <p className="mt-2.5 text-xl font-bold tracking-tight text-slate-900 dark:text-white font-mono tabular-nums truncate">
+                {card.value}
+              </p>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* 4. Two Actionable Lists Side-by-Side: Overdue Sales Invoices + Open ToDos */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch">
+        {/* Overdue Sales Invoices */}
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 flex flex-col justify-between min-h-[260px]">
+          <div>
+            <div className="flex items-center justify-between gap-2 pb-3">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                {invoiceListMode === 'overdue'
+                  ? isAr
+                    ? 'فواتير المبيعات المتأخرة'
+                    : 'Overdue Sales Invoices'
+                  : isAr
+                  ? 'فواتير قيد التحصيل'
+                  : 'Unpaid Sales Invoices'}
+              </h3>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                {isModuleEnabledForCompany('selling') && hasPermission('selling', 'create') && (
+                  <button
+                    type="button"
+                    onClick={() => openInvoiceModal('invoice')}
+                    title={isAr ? 'فاتورة جديدة' : 'New Invoice'}
+                    className="w-7 h-7 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700 flex items-center justify-center transition-colors"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setInvoiceListMode(m => (m === 'overdue' ? 'unpaid' : 'overdue'))
+                  }
+                  title={
+                    invoiceListMode === 'overdue'
+                      ? isAr
+                        ? 'عرض كل الفواتير المعلقة والجزئية'
+                        : 'Show all unpaid invoices'
+                      : isAr
+                      ? 'عرض المتأخرة فقط'
+                      : 'Show overdue only'
+                  }
+                  className="w-7 h-7 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700 flex items-center justify-center transition-colors"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSellingSubTab('invoices');
+                    navigateModule('selling');
+                  }}
+                  title={isAr ? 'فتح فلاتر المبيعات' : 'Open Selling Filters'}
+                  className="w-7 h-7 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700 flex items-center justify-center transition-colors"
+                >
+                  <Filter className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {displayedInvoices.length === 0 ? (
+              <div className="py-12 text-center text-xs text-slate-400 dark:text-slate-500">
+                {isAr ? 'لا توجد بيانات...' : 'No data...'}
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100 dark:divide-slate-800/70 border-t border-slate-100 dark:border-slate-800">
+                {displayedInvoices.map(inv => {
+                  const balance = Math.max(0, inv.grandTotal - inv.amountPaid);
+                  return (
+                    <button
+                      key={inv.id}
+                      type="button"
+                      onClick={() => setPreviewInvoice(inv)}
+                      className="w-full py-2.5 flex items-center justify-between gap-3 text-start hover:bg-slate-50 dark:hover:bg-slate-800/40 px-1.5 -mx-1.5 rounded-md transition-colors"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 text-xs">
+                          <span className="font-mono font-semibold text-slate-900 dark:text-white">
+                            {inv.number}
+                          </span>
+                          <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">
+                            ·
+                          </span>
+                          <span className="text-slate-700 dark:text-slate-300 truncate">
+                            {inv.clientName}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-400 font-mono tabular-nums mt-0.5">
+                          {isAr ? 'الاستحقاق:' : 'Due:'} {inv.dueDate}
+                        </p>
+                      </div>
+                      <span className="text-xs font-bold font-mono tabular-nums text-rose-600 dark:text-rose-400 shrink-0">
+                        {formatCurrency(balance > 0 ? balance : inv.grandTotal)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setSellingSubTab('invoices');
+              navigateModule('selling');
+            }}
+            className="mt-4 w-full py-2 rounded-lg bg-slate-100 hover:bg-slate-200/80 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 transition-colors"
+          >
+            {isAr ? 'عرض القائمة' : 'View List'}
+          </button>
+        </div>
+
+        {/* Open ToDos / Project Tasks */}
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 flex flex-col justify-between min-h-[260px]">
+          <div>
+            <div className="flex items-center justify-between gap-2 pb-3">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                {todoFilterMode === 'open'
+                  ? isAr
+                    ? 'المهام المفتوحة'
+                    : 'Open ToDos'
+                  : isAr
+                  ? 'المهام عالية الأولوية'
+                  : 'High Priority ToDos'}
+              </h3>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProjectsSubTab('tasks');
+                    navigateModule('projects');
+                  }}
+                  title={isAr ? 'إضافة مهمة' : 'New ToDo'}
+                  className="w-7 h-7 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700 flex items-center justify-center transition-colors"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTodoFilterMode(m => (m === 'open' ? 'high' : 'open'))}
+                  title={isAr ? 'تبديل العرض' : 'Toggle filter'}
+                  className="w-7 h-7 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700 flex items-center justify-center transition-colors"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProjectsSubTab('tasks');
+                    navigateModule('projects');
+                  }}
+                  title={isAr ? 'فتح جميع المهام' : 'Filter tasks'}
+                  className="w-7 h-7 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700 flex items-center justify-center transition-colors"
+                >
+                  <Filter className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {openTodos.length === 0 ? (
+              <div className="py-12 text-center text-xs text-slate-400 dark:text-slate-500">
+                {isAr ? 'لا توجد بيانات...' : 'No data...'}
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100 dark:divide-slate-800/70 border-t border-slate-100 dark:border-slate-800">
+                {openTodos.map(task => (
+                  <button
+                    key={task.id}
+                    type="button"
+                    onClick={() => {
+                      setProjectsSubTab('tasks');
+                      navigateModule('projects');
+                    }}
+                    className="w-full py-2.5 flex items-center justify-between gap-3 text-start hover:bg-slate-50 dark:hover:bg-slate-800/40 px-1.5 -mx-1.5 rounded-md transition-colors"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 text-xs">
+                        <span className="font-mono font-semibold text-slate-500 dark:text-slate-400">
+                          {task.taskNumber}
+                        </span>
+                        <span className="font-medium text-slate-800 dark:text-slate-200 truncate">
+                          {task.title}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-400 mt-0.5 truncate">
+                        {task.employeeName} · {task.dueDate}
+                      </p>
+                    </div>
+                    <span
+                      className={`text-[11px] font-semibold shrink-0 ${
+                        task.priority === 'high'
+                          ? 'text-rose-600 dark:text-rose-400'
+                          : task.priority === 'medium'
+                          ? 'text-amber-600 dark:text-amber-400'
+                          : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      {task.priority === 'high'
+                        ? isAr
+                          ? 'عاجل'
+                          : 'High'
+                        : task.priority === 'medium'
+                        ? isAr
+                          ? 'متوسط'
+                          : 'Medium'
+                        : isAr
+                        ? 'عادي'
+                        : 'Low'}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setProjectsSubTab('tasks');
+              navigateModule('projects');
+            }}
+            className="mt-4 w-full py-2 rounded-lg bg-slate-100 hover:bg-slate-200/80 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 transition-colors"
+          >
+            {isAr ? 'عرض القائمة' : 'View List'}
+          </button>
+        </div>
+      </div>
+
+      {/* 5. Bottom 3 Summary Cards (Users / Alerts / Activity) */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <button
+          type="button"
+          onClick={() => hasPermission('users', 'view') && setActiveTab('users')}
+          className="text-start bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 rounded-xl p-4 transition-colors"
+        >
+          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            {isAr ? 'المستخدمون' : 'Users'}
+          </p>
+          <p className="mt-2.5 text-2xl font-bold text-emerald-600 dark:text-emerald-400 font-mono tabular-nums">
+            {users.length}
+          </p>
+          <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+            {isAr ? `${activeUsersCount} مستخدم نشط حالياً` : `${activeUsersCount} currently active`}
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            if (overdueInvoices.length > 0) {
+              setSellingSubTab('invoices');
+              navigateModule('selling');
+            } else {
+              navigateModule('stock');
+            }
+          }}
+          className="text-start bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 rounded-xl p-4 transition-colors"
+        >
+          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            {isAr ? 'تنبيهات المتابعة والمخزون' : 'Open Attention Alerts'}
+          </p>
+          <p
+            className={`mt-2.5 text-2xl font-bold font-mono tabular-nums ${
+              totalAlertsCount > 0
+                ? 'text-rose-600 dark:text-rose-400'
+                : 'text-emerald-600 dark:text-emerald-400'
+            }`}
+          >
+            {totalAlertsCount}
+          </p>
+          <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+            {isAr
+              ? `${overdueInvoices.length} فواتير متأخرة · ${lowStockItems.length} نواقص مخزون`
+              : `${overdueInvoices.length} overdue · ${lowStockItems.length} low stock`}
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setAccountingSubTab('journals');
+            navigateModule('accounting');
+          }}
+          className="text-start bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 rounded-xl p-4 transition-colors"
+        >
+          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            {isAr ? 'سجل العمليات والنشاط' : 'Activity Log Entries'}
+          </p>
+          <p className="mt-2.5 text-2xl font-bold text-slate-900 dark:text-white font-mono tabular-nums">
+            {activityLogs.length}
+          </p>
+          <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 truncate">
+            {activityLogs[0]?.action || (isAr ? 'لا توجد عمليات مسجلة بعد' : 'No activity logged yet')}
+          </p>
+        </button>
+      </div>
+
       <CustomReportsSection location="dashboard" />
     </div>
   );

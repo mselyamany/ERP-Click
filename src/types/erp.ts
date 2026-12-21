@@ -739,7 +739,7 @@ export interface PaymentEntry {
   id: string;
   companyId?: string;
   paymentNumber: string;
-  type: 'receive' | 'pay'; // سند قبض أو سند صرف
+  type: 'receive' | 'pay' | 'transfer'; // سند قبض أو سند صرف أو نقل داخلي
   partyType: 'client' | 'supplier' | 'employee' | 'other';
   partyId?: string;
   partyName: string;
@@ -752,13 +752,70 @@ export interface PaymentEntry {
   date: string;
   modeOfPayment: string;
   bankOrCashAccountId: string;
+  targetBankOrCashAccountId?: string; // لحركات النقل الداخلي بين حسابات الخزينة/البنوك
   referenceNumber?: string;
   remarks?: string;
   linkedInvoiceId?: string;
   linkedInvoiceNumber?: string;
   linkedDocType?: 'sales_invoice' | 'purchase_invoice';
+  allocations?: { docId: string; amount: number }[];
+  partyBalanceApplied?: boolean;
   status?: 'draft' | 'confirmed' | 'cancelled';
   attachments?: AttachmentItem[];
+  createdAt: string;
+}
+
+export type CustodyKind = 'cash' | 'asset';
+export type CustodyStatus = 'open' | 'partially_settled' | 'closed';
+export type CustodyTransactionType = 'issue' | 'topup' | 'settlement' | 'return';
+
+export interface CustodyTransaction {
+  id: string;
+  companyId?: string;
+  custodyId: string;
+  date: string;
+  type: CustodyTransactionType;
+  amount: number;
+  status: 'draft' | 'confirmed' | 'cancelled';
+  bankOrCashAccountId?: string; // الخزينة أو البنك المصدر (في الصرف/التعزيز/الرد)
+  expenseAccountId?: string; // حساب المصروف عند تسوية العهدة
+  expenseCategory?: string;
+  costCenterId?: string;
+  costCenterName?: string;
+  branchId?: string;
+  branchName?: string;
+  referenceNumber?: string;
+  description: string;
+  attachments?: AttachmentItem[];
+  createdAt: string;
+}
+
+export interface CustodyRecord {
+  id: string;
+  companyId?: string;
+  custodyNumber: string;
+  custodyKind?: CustodyKind; // 'cash' (افتراضي - عهدة مالية) | 'asset' (عهدة أصل ثابت)
+  title: string;
+  custodianType: 'employee' | 'other';
+  custodianId?: string;
+  custodianName: string;
+  custodyAccountId: string; // حساب العهدة في دليل الحسابات (مثلاً 1160)
+  sourceCashAccountId?: string; // الخزينة / البنك الافتراضي
+  assetId?: string;
+  assetCode?: string;
+  assetName?: string;
+  assetValue?: number; // القيمة الدفترية أو الشرائية للأصل للعرض فقط
+  returnedDate?: string; // تاريخ استرداد / إخلاء طرف الأصل
+  returnedNotes?: string;
+  branchId?: string;
+  branchName?: string;
+  costCenterId?: string;
+  costCenterName?: string;
+  openedDate: string;
+  closedDate?: string;
+  notes?: string;
+  transactions: CustodyTransaction[];
+  status: CustodyStatus;
   createdAt: string;
 }
 
@@ -827,6 +884,7 @@ export interface CompanyTransactionSummary {
   workOrders: number;
   jobCards: number;
   fixedAssets: number;
+  custodies?: number;
   nonZeroBalances: number;
   total: number;
 }
@@ -2283,6 +2341,8 @@ export interface DocTypeCustomization {
   id: string;
   companyId?: string;
   docType: BuildDocTypeKey;
+  customSectionTitleAr?: string;
+  customSectionTitleEn?: string;
   standardOverrides: Record<string, DocTypeFieldOverride>;
   customFields: DocTypeCustomField[];
   updatedAt: string;

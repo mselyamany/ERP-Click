@@ -92,7 +92,6 @@ export const CompanyFormView: React.FC<CompanyFormViewProps> = ({
     hasPermission,
     isModuleInstalled,
     setActiveTab,
-    setBuildSubTab,
     setAccountingSubTab,
     setCompaniesSection,
     language
@@ -1102,23 +1101,6 @@ export const CompanyFormView: React.FC<CompanyFormViewProps> = ({
                         ? `موديولات التخصص المفعّلة (${activeInstalledCount} / ${installedSelectable.length})`
                         : `Enabled Domain Modules (${activeInstalledCount} / ${installedSelectable.length})`}
                     </span>
-                    {hasPermission('build', 'view') && (
-                      <div className="flex items-center gap-2">
-                        <span className="text-slate-400">
-                          {isAr ? 'يمكنك تثبيت تطبيقات إضافية من البناء والتخصيص' : 'Install more apps from Build Studio'}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setBuildSubTab('installed_apps');
-                            setActiveTab('build');
-                          }}
-                          className="text-indigo-600 dark:text-indigo-400 font-semibold hover:underline"
-                        >
-                          {isAr ? 'التطبيقات المثبتة' : 'Installed Apps'}
-                        </button>
-                      </div>
-                    )}
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">

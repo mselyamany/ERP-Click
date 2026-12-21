@@ -53,6 +53,10 @@ export const CustomFieldsSection: React.FC<CustomFieldsSectionProps> = ({
 }) => {
   if (!fields || fields.length === 0) return null;
 
+  const resolvedTitle = isAr
+    ? titleAr?.trim() || 'الحقول المخصصة'
+    : titleEn?.trim() || titleAr?.trim() || 'Custom Fields';
+
   const setField = (key: string, val: string | number | boolean) => {
     onChange({ ...values, [key]: val });
   };
@@ -61,7 +65,7 @@ export const CustomFieldsSection: React.FC<CustomFieldsSectionProps> = ({
     <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 space-y-3">
       <div className="flex items-center justify-between">
         <h4 className="text-xs font-bold text-slate-700 dark:text-slate-200">
-          {isAr ? titleAr : titleEn}
+          {resolvedTitle}
         </h4>
         <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
           {fields.length} {isAr ? 'حقل' : fields.length === 1 ? 'field' : 'fields'}

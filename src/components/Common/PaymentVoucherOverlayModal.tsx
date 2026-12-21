@@ -65,7 +65,7 @@ export const PaymentVoucherOverlayModal: React.FC<PaymentVoucherOverlayModalProp
   const resolvePaymentMethodId = (val: string) =>
     paymentMethods.find(pm => pm.id === val || pm.code === val)?.id || val;
 
-  const [paymentType, setPaymentType] = useState<'receive' | 'pay'>('receive');
+  const [paymentType, setPaymentType] = useState<'receive' | 'pay' | 'transfer'>('receive');
   const [partyType, setPartyType] = useState<'client' | 'supplier' | 'employee' | 'other'>('client');
   const [partyId, setPartyId] = useState('');
   const [partyName, setPartyName] = useState('');
@@ -120,13 +120,78 @@ export const PaymentVoucherOverlayModal: React.FC<PaymentVoucherOverlayModalProp
     return acc ? `${acc.code} - ${isAr ? acc.nameAr : acc.nameEn || acc.nameAr}` : val;
   };
 
+  const buildOverlayFields = () => {
+    const parsedAmount = parseFloat(amount);
+    if (isNaN(parsedAmount) || parsedAmount <= 0) {
+      setFormError(
+        isAr ? 'يرجى إدخال مبلغ صحيح أكبر من صفر.' : 'Please enter a valid amount greater than 0.'
+      );
+      return null;
+    }
+    if (!modeOfPayment) {
+      setFormError(isAr ? 'يرجى اختيار طريقة السداد.' : 'Please select payment mode.');
+      return null;
+    }
+    if (!bankOrCashAccountId) {
+      setFormError(
+        isAr ? 'يرجى اختيار حساب الخزينة أو البنك.' : 'Please select cash or bank account.'
+      );
+      return null;
+    }
+
+    let resolvedPartyName = partyName;
+    if (partyType === 'client') {
+      const c = clients.find(cl => cl.id === partyId);
+      if (c) resolvedPartyName = c.name;
+    } else if (partyType === 'supplier') {
+      const s = suppliers.find(sp => sp.id === partyId);
+      if (s) resolvedPartyName = s.name;
+    } else if (partyType === 'employee') {
+      const em = employees.find(ep => ep.id === partyId);
+      if (em) resolvedPartyName = em.name;
+    }
+
+    const selectedCC = costCenters.find(cc => cc.id === costCenterId);
+    const selectedBranch = branches.find(b => b.id === branchId);
+
+    return {
+      type: paymentType,
+      partyType,
+      partyId: partyId || undefined,
+      partyName: resolvedPartyName || (isAr ? 'طرف عام' : 'General Party'),
+      category: paymentType === 'pay' ? category || undefined : undefined,
+      costCenterId: selectedCC ? selectedCC.id : undefined,
+      costCenterName: selectedCC
+        ? isAr
+          ? selectedCC.nameAr
+          : selectedCC.nameEn || selectedCC.nameAr
+        : undefined,
+      branchId: branchId || undefined,
+      branchName: selectedBranch
+        ? isAr
+          ? selectedBranch.nameAr
+          : selectedBranch.nameEn || selectedBranch.nameAr
+        : undefined,
+      amount: parsedAmount,
+      date,
+      modeOfPayment,
+      bankOrCashAccountId,
+      referenceNumber,
+      remarks,
+      attachments
+    };
+  };
+
   const handleConfirmVoucher = () => {
     if (!isDraft || !canPostAccounting) return;
-    confirmPaymentEntry(voucher.id);
+    setFormError(null);
+    const fields = buildOverlayFields();
+    if (!fields) return;
+    updatePaymentEntry(voucher.id, { ...fields, status: 'confirmed' });
     setSaveNotice(
       isAr
-        ? 'تم اعتماد السند بنجاح وأصبح مقفلاً ولا يمكن تعديله.'
-        : 'Voucher submitted and locked.'
+        ? 'تم اعتماد السند وتحديث الأرصدة المرتبطة وأصبح مقفلاً.'
+        : 'Voucher submitted, balances updated, and locked.'
     );
     setTimeout(() => setSaveNotice(null), 3500);
   };
@@ -141,7 +206,7 @@ export const PaymentVoucherOverlayModal: React.FC<PaymentVoucherOverlayModalProp
   };
 
   const handleAmendCancelled = () => {
-    const prefix = voucher.type === 'receive' ? 'RCV' : 'PAY';
+    const prefix = voucher.type === 'receive' ? 'RCV' : voucher.type === 'transfer' ? 'TRF' : 'PAY';
     const num = `${prefix}-${Date.now().toString().slice(-4)}`;
     const created = addPaymentEntry({
       companyId: voucher.companyId || activeCompany.id,
@@ -187,68 +252,13 @@ export const PaymentVoucherOverlayModal: React.FC<PaymentVoucherOverlayModalProp
     setFormError(null);
     setSaveNotice(null);
 
-    const parsedAmount = parseFloat(amount);
-    if (isNaN(parsedAmount) || parsedAmount <= 0) {
-      setFormError(
-        isAr ? 'يرجى إدخال مبلغ صحيح أكبر من صفر.' : 'Please enter a valid amount greater than 0.'
-      );
-      return;
-    }
-    if (!modeOfPayment) {
-      setFormError(isAr ? 'يرجى اختيار طريقة السداد.' : 'Please select payment mode.');
-      return;
-    }
-    if (!bankOrCashAccountId) {
-      setFormError(
-        isAr ? 'يرجى اختيار حساب الخزينة أو البنك.' : 'Please select cash or bank account.'
-      );
-      return;
-    }
+    const fields = buildOverlayFields();
+    if (!fields) return;
 
-    let resolvedPartyName = partyName;
-    if (partyType === 'client') {
-      const c = clients.find(cl => cl.id === partyId);
-      if (c) resolvedPartyName = c.name;
-    } else if (partyType === 'supplier') {
-      const s = suppliers.find(sp => sp.id === partyId);
-      if (s) resolvedPartyName = s.name;
-    } else if (partyType === 'employee') {
-      const em = employees.find(ep => ep.id === partyId);
-      if (em) resolvedPartyName = em.name;
-    }
-
-    const selectedCC = costCenters.find(cc => cc.id === costCenterId);
-    const selectedBranch = branches.find(b => b.id === branchId);
-
-    updatePaymentEntry(voucher.id, {
-      type: paymentType,
-      partyType,
-      partyId: partyId || undefined,
-      partyName: resolvedPartyName || (isAr ? 'طرف عام' : 'General Party'),
-      category: paymentType === 'pay' ? category || undefined : undefined,
-      costCenterId: selectedCC ? selectedCC.id : undefined,
-      costCenterName: selectedCC
-        ? isAr
-          ? selectedCC.nameAr
-          : selectedCC.nameEn || selectedCC.nameAr
-        : undefined,
-      branchId: branchId || undefined,
-      branchName: selectedBranch
-        ? isAr
-          ? selectedBranch.nameAr
-          : selectedBranch.nameEn || selectedBranch.nameAr
-        : undefined,
-      amount: parsedAmount,
-      date,
-      modeOfPayment,
-      bankOrCashAccountId,
-      referenceNumber,
-      remarks,
-      attachments
-    });
+    updatePaymentEntry(voucher.id, fields);
 
     setSaveNotice(
-      isAr ? 'تم حفظ تعديلات السند وتحديث الفاتورة بنجاح.' : 'Voucher saved and invoice updated.'
+      isAr ? 'تم حفظ تعديلات السند كمسودة.' : 'Voucher draft saved.'
     );
     setTimeout(() => setSaveNotice(null), 3500);
   };
@@ -463,11 +473,14 @@ export const PaymentVoucherOverlayModal: React.FC<PaymentVoucherOverlayModalProp
                   </label>
                   <select
                     value={paymentType}
-                    onChange={e => setPaymentType(e.target.value as 'receive' | 'pay')}
+                    onChange={e => setPaymentType(e.target.value as 'receive' | 'pay' | 'transfer')}
                     className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white font-semibold"
                   >
                     <option value="receive">{isAr ? 'سند قبض' : 'Receipt'}</option>
                     <option value="pay">{isAr ? 'سند صرف' : 'Payment'}</option>
+                    {paymentType === 'transfer' && (
+                      <option value="transfer">{isAr ? 'نقل داخلي' : 'Transfer'}</option>
+                    )}
                   </select>
                 </div>
                 <div>
@@ -710,13 +723,25 @@ export const PaymentVoucherOverlayModal: React.FC<PaymentVoucherOverlayModalProp
                 {isAr ? 'إغلاق السند' : 'Close'}
               </button>
               {!isLocked && (
-                <button
-                  type="submit"
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg transition-colors shadow-xs"
-                >
-                  <Save className="w-3.5 h-3.5" />
-                  <span>{isAr ? 'حفظ' : 'Save'}</span>
-                </button>
+                <>
+                  <button
+                    type="submit"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/40 hover:bg-indigo-100 rounded-lg transition-colors"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    <span>{isAr ? 'حفظ كمسودة' : 'Save Draft'}</span>
+                  </button>
+                  {canPostAccounting && (
+                    <button
+                      type="button"
+                      onClick={handleConfirmVoucher}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors shadow-xs"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>{isAr ? 'حفظ واعتماد السند' : 'Save & Confirm'}</span>
+                    </button>
+                  )}
+                </>
               )}
             </div>
           </form>
